@@ -1,26 +1,62 @@
-# Knowledge Manager -- the knowledge catalog (`kb`)
+<div align="center">
 
-A searchable record of **what knowledge exists in an organization and exactly
-where it lives**, served over [MCP](https://modelcontextprotocol.io). It stores
-pointers and multilingual summaries, never document bodies: a client searches the
-catalog, then reads the real document live from its source, with the asking
-user's own credentials.
+# 📚 Knowledge Manager (`kb`)
 
-It fills and refreshes itself. Point it at Confluence spaces, Jira queries and
-GitLab repositories, review what discovery proposes, and the scheduler does the
-rest: incremental runs on a cadence, a nightly full pass that catches deletions,
-a refresh queue for the entries people actually open, and (optionally) GitLab
-push events for seconds-fresh updates. An opt-in admin console shows what ran,
-queues syncs, edits the source configuration after an explicit approval and holds
-hand-written records for knowledge that lives nowhere else.
+**A searchable catalog of what knowledge exists in your organization, and exactly where it lives.**
 
-The specification is [`docs/SPEC.md`](docs/SPEC.md) and it governs this
-repository: every requirement has an id, every implemented one has a test
-claiming it, and the suite fails if that stops being true.
+Served over [MCP](https://modelcontextprotocol.io) · Self-refreshing · Pointers, never document bodies
 
-## Run it
+[🚀 Run it](#-run-it) · [🧰 What it exposes](#-what-it-exposes) · [🛠️ Develop](#️-develop) · [🗂️ Layout](#️-layout) · [🐳 Images](#-images)
 
-Docker (the compose file brings its own Postgres).
+</div>
+
+---
+
+## ✨ What it is
+
+`kb` stores **pointers and multilingual summaries**, never document bodies. A client
+searches the catalog, then reads the real document live from its source, **with the
+asking user's own credentials**.
+
+- 🔎 **Find** which document answers a question, in any language the catalog holds.
+- 🔗 **Locate** it: every hit names the exact call that fetches the real thing.
+- 🔄 **Stay fresh** without babysitting: it fills and refreshes itself.
+- 🖥️ **Operate** it from an opt-in admin console: see what ran, queue syncs, edit sources, hold hand-written records.
+
+### 🗺️ The big picture
+
+```mermaid
+flowchart LR
+    S["📄 Sources<br/>Confluence · Jira · GitLab"] --> Y["⚙️ Scheduler<br/>sync + summarize"]
+    Y --> C[("🗃️ Catalog<br/>Postgres")]
+    C --> M["🔌 MCP server<br/>kb_search · kb_get"]
+    M --> A["🤖 Client / agent"]
+    A -. "reads live, as the user" .-> S
+```
+
+### ⏱️ How it stays fresh
+
+```mermaid
+flowchart LR
+    I["🔁 Incremental runs<br/>on a cadence"] --> R{{"♻️ Reconcile"}}
+    N["🌙 Nightly full pass<br/>catches deletions"] --> R
+    Q["📥 Refresh queue<br/>entries people open"] --> R
+    W["⚡ GitLab push events<br/>optional"] --> R
+    R --> C[("🗃️ Catalog")]
+```
+
+Every freshness mechanism funnels through one path, so there is a single definition
+of what an entry is.
+
+📜 The specification is [`docs/SPEC.md`](docs/SPEC.md) and it governs this repository:
+every requirement has an id, every implemented one has a test claiming it, and the
+suite fails if that stops being true.
+
+---
+
+## 🚀 Run it
+
+Docker is all you need; the compose file brings its own Postgres.
 
 ```bash
 cp .env.example .env        # set POSTGRES_PASSWORD and READER_PASSWORD
@@ -29,9 +65,11 @@ docker compose up -d --build
 docker compose --profile cli run --rm kb-cli check
 ```
 
-`docker compose up` runs `kb init` first -- database roles, schema, grants, and
-`config/sources.yaml` from a template if you have none -- and starts the MCP
-server (`http://127.0.0.1:8322/mcp`) and the scheduler. Then:
+`docker compose up` runs `kb init` first (database roles, schema, grants, and
+`config/sources.yaml` from a template if you have none), then starts the MCP server
+at `http://127.0.0.1:8322/mcp` and the scheduler.
+
+### 🧭 First sync
 
 ```bash
 docker compose --profile cli run --rm kb-cli discover --write   # propose sources, disabled
@@ -40,36 +78,38 @@ docker compose --profile cli run --rm kb-cli sync --source <id>
 docker compose --profile cli run --rm kb-cli status
 ```
 
-The operator's guide is [`docs/OPERATOR_GUIDE.md`](docs/OPERATOR_GUIDE.md); every
-variable is in [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).
+📖 Next: the [operator's guide](docs/OPERATOR_GUIDE.md) and every variable in
+[`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).
 
+> [!WARNING]
 > **There is no authentication on the MCP endpoint yet.** It is published on
 > loopback only, and every caller is anonymous: it sees only sources with no
 > `groups:`. Do not widen `MCP_BIND` without something in front of it.
 
-## What it exposes
+---
 
-| Tool | |
+## 🧰 What it exposes
+
+| 🔧 Tool | 📝 What it does |
 |---|---|
-| `kb_search` | Find which documents answer a question. Takes the question as written (`queries`) and rewritten in the catalog's language (`catalog_queries`); returns hits with a `fetch` field naming the call that reads the real document |
-| `kb_get` | Everything the catalog knows about one entry, and — for a source that opts in to keeping text — the document itself, page by page |
+| `kb_search` | Finds which documents answer a question. Takes the question as written (`queries`) and rewritten in the catalog's language (`catalog_queries`); returns hits with a `fetch` field naming the call that reads the real document |
+| `kb_get` | Everything the catalog knows about one entry, and, for a source that opts in to keeping text, the document itself, page by page |
 
-Both are read-only. The `kb` CLI (`init`, `check`, `status`, `search`, `get`,
-`sync`, `sources`, `discover`, `override`, `gaps`) prints one JSON document per
-command.
+Both are **read-only**. The `kb` CLI (`init`, `check`, `status`, `search`, `get`,
+`sync`, `sources`, `discover`, `override`, `gaps`) prints one JSON document per command.
 
-## Develop
+---
 
-Python 3.12+, [`uv`](https://docs.astral.sh/uv/). The environment is built from
-`uv.lock`:
+## 🛠️ Develop
+
+Python 3.12+ and [`uv`](https://docs.astral.sh/uv/). The environment is built from `uv.lock`:
 
 ```bash
 uv sync
 uv run pytest                      # no services needed; well under a second
 ```
 
-The Postgres-backed tests skip unless they have a database. Give them a
-throwaway one:
+🐘 The Postgres-backed tests skip unless they have a database. Give them a throwaway one:
 
 ```bash
 docker compose -f compose.test.yaml up -d --wait
@@ -77,36 +117,52 @@ TEST_DATABASE_URL=postgresql://postgres:kbtest@127.0.0.1:55432/kb_test uv run py
 docker compose -f compose.test.yaml down
 ```
 
-`e2e/run.py` runs the console, the scheduler and the MCP server as real
-processes against a throwaway database and a browser (see
-[`e2e/README.md`](e2e/README.md)); it is not part of `pytest`.
+🎭 `e2e/run.py` runs the console, the scheduler and the MCP server as real processes
+against a throwaway database and a browser (see [`e2e/README.md`](e2e/README.md)).
+It is not part of `pytest`.
 
-## Layout
+---
+
+## 🗂️ Layout
 
 ```
 src/kb/
-  domain/          pure rules: entries, text normalization, ranking, merging, visibility
-  application/     use cases + ports (Protocols); no I/O
+  domain/          🧠 pure rules: entries, text normalization, ranking, merging, visibility
+  application/     🎯 use cases + ports (Protocols); no I/O
   adapters/
-    outbound/      Postgres, the source kinds, the summarizer, source-file editing, `kb init`
-    inbound/       cli, mcp_server, scheduler, webhook, admin/ (the console's API)
-  resources/       the sources.yaml template
-frontend/          the admin console's web app (built into its own image only)
-docs/              SPEC.md, OPERATOR_GUIDE.md, CONFIGURATION.md
-tests/  e2e/       unit + integration tests; the end-to-end run
+    outbound/      🔌 Postgres, the source kinds, the summarizer, source-file editing, `kb init`
+    inbound/       🚪 cli, mcp_server, scheduler, webhook, admin/ (the console's API)
+  resources/       📄 the sources.yaml template
+frontend/          🖥️ the admin console's web app (built into its own image only)
+docs/              📚 SPEC.md, OPERATOR_GUIDE.md, CONFIGURATION.md
+tests/  e2e/       ✅ unit + integration tests; the end-to-end run
 compose.yaml  compose.test.yaml  Dockerfile  .env.example
 ```
 
-Dependencies point inward only -- `adapters → application → domain` -- and a test
-(`tests/test_boundaries.py`) fails if `domain/` or `application/` imports a
-database driver, HTTP client or anything that does I/O. That split is what lets a
-new retriever or source be added beside the existing ones without touching the
-rules. [`AGENTS.md`](AGENTS.md) has the conventions for working in it.
+Dependencies point inward only: `adapters → application → domain`. A test
+(`tests/test_boundaries.py`) fails if `domain/` or `application/` imports a database
+driver, HTTP client or anything that does I/O. That split is what lets a new
+retriever or source be added beside the existing ones without touching the rules.
 
-## Images
+🤝 [`AGENTS.md`](AGENTS.md) has the conventions for working in it.
+
+---
+
+## 🐳 Images
 
 One Dockerfile, two targets, one environment resolved from `uv.lock`:
 
-- `kb` — the MCP server, scheduler, webhook receiver and CLI. No Node toolchain.
-- `kb-admin` — the same plus the admin console's web app and its one extra
-  dependency. Built only when you start the `admin` profile.
+| 🏷️ Image | 📦 Contents |
+|---|---|
+| `kb` | The MCP server, scheduler, webhook receiver and CLI. No Node toolchain. |
+| `kb-admin` | The same, plus the admin console's web app and its one extra dependency. Built only when you start the `admin` profile. |
+
+---
+
+<div align="center">
+
+📜 [Spec](docs/SPEC.md) · 📖 [Operator guide](docs/OPERATOR_GUIDE.md) · ⚙️ [Configuration](docs/CONFIGURATION.md) · 🎭 [End-to-end](e2e/README.md) · 🤝 [Agent conventions](AGENTS.md)
+
+<sub>Built so the catalog finds it, and the source remains the truth. 🧭</sub>
+
+</div>
