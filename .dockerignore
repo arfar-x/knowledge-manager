@@ -1,0 +1,14 @@
+# The build context is this directory; none of this belongs in an image.
+.env*
+!.env.example
+.git
+.todo
+.venv
+.pytest_cache
+**/__pycache__
+**/*.egg-info
+**/node_modules
+**/dist
+config
+tests
+e2e

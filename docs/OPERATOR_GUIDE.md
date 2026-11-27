@@ -1,0 +1,423 @@
+# Knowledge Manager: knowledge catalog
+
+The catalog of **what knowledge exists in your organization and exactly where it
+lives**, served to AI clients over MCP. It holds pointers and multilingual
+summaries, never document bodies: a client finds the right document here, then
+reads it live from its source with the asking user's own credentials.
+
+This is the operator's guide. The design and its requirements are
+[`SPEC.md`](SPEC.md); the code's own internals are [`../README.md`](../README.md).
+
+## What runs
+
+| Service | What it does | Exposed |
+|---|---|---|
+| `kb-db` | The catalog's own Postgres | no port |
+| `kb-init` | `kb init`: roles, schema, grants, `config/sources.yaml`. Runs once per `up` and exits | not running |
+| `kb-mcp` | `kb_search` / `kb_get` over MCP. Read-only role, no credentials | `127.0.0.1:8322` |
+| `kb-scheduler` | Syncs on the configured cadences, drains the refresh and request queues | no port |
+| `kb-cli` | One command and exits. Connects as the database owner. Opt-in (`--profile cli`) | not running |
+| `kb-webhook` | GitLab push events. Opt-in (`--profile webhook`) | loopback only |
+| `kb-admin` | The admin console, its own image. Opt-in (`--profile admin`) | loopback only |
+
+```bash
+cp .env.example .env     # set POSTGRES_PASSWORD and READER_PASSWORD (openssl rand -hex 24)
+docker compose up -d --build
+docker compose run --rm kb-cli check     # what is ready, and what is not
+```
+
+Operator commands below are written `kb <command>`; against a running
+deployment that is `docker compose run --rm kb-cli <command>`.
+
+## Reaching the catalog
+
+The MCP endpoint is `http://127.0.0.1:8322/mcp` (streamable HTTP). **It has no
+authentication yet**, so it is published on loopback only, and every caller is
+anonymous: it sees the sources with no `groups:` and nothing else. Before you
+widen `MCP_BIND`, decide what is left unrestricted -- `groups:` in
+`config/sources.yaml` is the only switch there is, and a source with kept text
+(`store_raw_content`) hands over that text too -- and put something that
+authenticates (and terminates TLS) in front of the port.
+
+## Getting it filling
+
+### 1. Credentials
+
+Sync needs a **read-only service account**: it has to see a space in order to
+catalog it. This is *not* the per-user credential a client reads a page with —
+that check still happens at the source, as the user.
+
+```bash
+# .env -- every variable: CONFIGURATION.md
+CONFLUENCE_BASE_URL=https://wiki.internal
+CONFLUENCE_USERNAME=kb-bot
+CONFLUENCE_PASSWORD=...                     # or CONFLUENCE_PAT
+JIRA_BASE_URL=https://jira.internal
+JIRA_PAT=...
+GITLAB_BASE_URL=https://gitlab.internal
+GITLAB_TOKEN=...                               # read_api scope is enough
+
+OPENAI_BASE_URL=https://your-endpoint/v1     # the BASE url, ending in /v1
+OPENAI_MODEL=<the model it serves>      # see its GET /v1/models
+OPENAI_API_KEY=...                       # optional -- omit it if there is no key
+SUMMARY_LANGUAGES=en,fa                     # what makes cross-language search work
+TIMEZONE=UTC                                 # `at: "03:00"` means 03:00 here
+```
+
+Without the summarizer everything still runs — documents are catalogued under
+their real titles, just undescribed, and cross-language search will not work.
+
+Then confirm it is actually usable, rather than merely configured:
+
+```bash
+kb check
+```
+
+It reports each dependency separately — the database, the summarizer, the
+source configuration — and names the one that is not ready. The summarizer
+check asks the endpoint `GET <url>/models`, which is the call every
+OpenAI-compatible server answers: it proves the protocol, and reports whether
+the model you named is among the ones served. (A server can advertise
+an id different from what it serves, so that part is reported, not enforced.)
+
+The URL is the **base**, ending in `/v1`. A pasted `/v1/chat/completions` is
+accepted and trimmed; something that is not a URL fails at startup.
+
+### 2. Choose sources
+
+```bash
+kb discover            # what Confluence, Jira and GitLab actually contain
+kb discover --write    # append them to config/sources.yaml, disabled
+```
+
+Discovery reports sizes (`412 pages -- Engineering`, `docs/ADRs: 14 files`) so
+the decision is "yes, catalog this one" rather than "what exists?". Then edit
+`config/sources.yaml`: delete what does not belong, set `enabled: true` on
+what does. Re-running discovery later **never rewrites a line you edited** — it
+only appends sources it has not seen, which makes it also the answer to "what is
+new that the catalog isn't watching?".
+
+Useful knobs, all optional:
+
+```yaml
+  - id: confluence-eng
+    kind: confluence
+    enabled: true
+    spaces: [ENG, PRODUCT]
+    # A page's labels decide its entry type -- curation happens in Confluence,
+    # in the tool the authors already use.
+    type_from_labels: { kb-glossary: term, kb-product: product, kb-team: team }
+    exclude_labels: [archive, draft]
+```
+
+Labels also become the entry's tags, so a client can tell a draft from an approved
+version when you map both to the same type.
+
+### 3. First sync
+
+```bash
+kb sync --source confluence-eng --dry-run   # what it would read; writes nothing
+kb sync --source confluence-eng             # for real
+kb status
+```
+
+Then leave it alone: `kb-scheduler` takes over, and `docker compose logs -f
+kb-scheduler` shows it working.
+
+### 4. Connect a client
+
+Point any MCP client that speaks streamable HTTP at `http://127.0.0.1:8322/mcp`.
+It gets two read-only tools. `kb_search` takes the question twice -- as the user
+wrote it (`queries`) and rewritten in the catalog's language
+(`catalog_queries`, required) -- and returns hits with a `fetch` field naming the
+tool and arguments that read the real document. `kb_get` returns everything the
+catalog knows about one entry and, for a source that keeps text, the document
+itself page by page. A client should search first, read the document the hit
+points at, say so when nothing matched, and name what it used.
+
+### 5. Optionally, share a source's full text
+
+By default a client reads the real document live, as the user, with the user's
+own credentials -- the catalog only says where it is. A source the client has no
+tool for (a GitLab repository, say) stops at its summary: the client can say
+*which* ADR answers a question, but not quote what it decided.
+
+For a source where that is not good enough, keep its documents' text in the
+catalog:
+
+```yaml
+  - id: gitlab-platform
+    kind: gitlab
+    store_raw_content: true          # per source; refused under defaults
+    raw_content_max_bytes: 2097152   # optional; defaults.raw_content_max_bytes otherwise (10 MB)
+```
+
+**What this shares.** Every user who can reach the knowledge base can then read
+that source's documents in full through `kb_get`, **whatever their access in
+GitLab** (or Confluence, or Jira). There is no per-user check -- it is the same
+all-or-nothing decision the catalog already makes about summaries, made for the
+full text. Turn it on only for sources everyone may read.
+
+**What happens.**
+
+- The next sync of the source stores each document's text at the version the
+  summary describes, with no extra model calls (`content_stored` in the
+  report). Already-catalogued documents fill in on the next full pass
+  (`kb sync --source <id>`), or as each one is next seen.
+- Search results show `fetch: kb_get` for those documents, so the agents
+  already follow it; `kb_get` returns the text in pages of 24,000 characters.
+  Sources with a live tool (Confluence, Jira) keep it as their `fetch`.
+- Text is never searched: results and their order do not change.
+- A document over the cap keeps its first part, marked `truncated` with its
+  original size; the client is told to say so and give the link for the rest.
+
+**Revoking it.** Set `store_raw_content: false` (or delete the line) and sync
+the source once, in any mode -- the scheduler's next incremental tick will do.
+The report shows `content_purged`; nothing of the source's text remains. A
+document deleted at the source loses its text on the next full pass, with the
+entry.
+
+**Cost.** Text documents are small: about 2-20 KB per ADR, so a thousand come to
+roughly 20 MB before Postgres compresses them. `kb status` shows the
+documents kept, how many were truncated, their text size and the table's size
+on disk under `raw_content`.
+
+### 6. Optionally, restrict a source to groups
+
+A source with `groups:` is visible only to callers who are in one of them:
+
+```yaml
+sources:
+  - id: eng-runbooks
+    kind: confluence
+    spaces: [ENG]
+    groups: [engineering]      # no groups, or [], = everyone
+```
+
+Who is "in a group" is decided by whatever resolves a request to a caller
+(`resolve_caller`, spec FR-VIS-10) -- and nothing does yet, so today only
+sources without `groups:` are reachable over MCP. The rules to know:
+
+- A caller with no group information -- today, every caller -- sees only sources
+  without `groups:`.
+  Restricted entries do not appear in search, counts or limits, and reading one
+  by id answers "not found", exactly like an id that does not exist.
+- Kept text (`store_raw_content`) follows its source: it is as visible as the
+  entry.
+- The scheduler writes the groups to the catalog database within a tick of the
+  file changing, and before it writes any entry of that source. Removing a
+  source from the file does not widen access: its groups stay in force while
+  it still has entries, until the entries are retired.
+- A source with no recorded groups at all is hidden from everyone (fail
+  closed). A new source is recorded as unrestricted until you add `groups:`.
+- The CLI, scheduler and admin console are operator tools and see everything.
+  The console shows each source's groups but does not edit them: change the
+  line in `sources.yaml`.
+
+## How it stays current
+
+Four mechanisms, each switchable per source in `config/sources.yaml`:
+
+| Mechanism | Default | What it is for |
+|---|---|---|
+| `incremental` | on, `every: 15m` | The backbone: asks each source only what changed since its checkpoint |
+| `lazy_refresh` | on, `stale_after: 24h` | `kb_get` on a stale entry queues it; the scheduler re-reads that one document |
+| `full_scrape` | on, `at: "03:00"` | The only pass that detects deletions, moves and missed events |
+| `webhook` | off | GitLab push events, for seconds instead of minutes |
+
+Two properties hold everywhere, and are worth knowing before tuning anything:
+
+- **An unchanged document costs nothing.** Content is hashed, so a re-run makes
+  no model call and no write. A 15-minute cadence over a quiet wiki is close to
+  free.
+- **Only a full pass may conclude something is gone.** An incremental run only
+  ever sees what changed, so treating its silence as deletion would empty the
+  catalog. Deletions are soft — the row stays, with its date.
+
+### The GitLab webhook (optional)
+
+```bash
+# .env
+WEBHOOK_SECRET=<long random string>
+```
+
+```bash
+docker compose --profile webhook up -d kb-webhook
+# GitLab: Settings > Webhooks > URL http://<host>:8323/gitlab, Secret token = the same
+```
+
+It validates the secret, queues the changed paths, and returns. The scheduler —
+which holds the credentials and the writable role — does the refreshing. So the
+worst a forged request can achieve is a re-read of documents you already have.
+
+## Day to day
+
+```bash
+kb status                     # counts by source and type, overrides, gaps, schema
+kb sources                    # what is configured, and which switch each mechanism is on
+kb sync --source <id> [--mode incremental] [--dry-run]
+kb gaps                       # searches that found nothing
+kb override set --id <entry> --summary 'en=Better text' --note 'why'
+kb override clear --id <entry>
+docker compose logs -f kb-scheduler
+```
+
+**Gaps are the most useful thing here.** Every search that matched nothing is
+recorded, so `gaps` is a ranked list of what your organization has not written
+down — generated from real questions rather than guesses.
+
+**Overrides** are corrections that survive every later sync. The entry keeps
+being regenerated from its source; your text is re-applied on top. `exclude`
+retires an entry from search without touching anything upstream.
+
+### Switching syncing off
+
+```bash
+# in config/sources.yaml
+approved: false
+# or, without editing anything -- and this wins over the file
+SOURCES_APPROVED=false
+```
+
+Per-source `enabled:` is the everyday control; `approved` is the one switch for
+an incident. Every command reports which of the two it used.
+
+## The admin console
+
+A web page for what the commands above do, plus the things that are awkward at a
+prompt. It is its own image and is off until you ask for it. Set `ADMIN_TOKEN`
+and `ADMIN_DB_PASSWORD` in `.env` (so `kb init` creates the `kb_admin` role),
+then:
+
+```bash
+docker compose up -d                                   # runs kb init, creating the role
+docker compose --profile admin up -d --build kb-admin  # http://127.0.0.1:8324 -- sign in with ADMIN_TOKEN
+```
+
+It listens on `127.0.0.1` only. To reach it from elsewhere use an SSH tunnel, or
+put a TLS-terminating proxy you control in front of it and set
+`ADMIN_COOKIE_SECURE=true`; the token is the only credential, so do not
+expose it plain. Rotating the token is changing it in `.env` and restarting `kb-admin`
+(every session ends).
+
+| Screen | What it is for |
+|---|---|
+| Overview | Is the scheduler alive, is syncing on (and whether the file or `SOURCES_APPROVED` says so), the last day's runs, what is queued, and a dependency check |
+| Sources | Every source with its policy, counts and last run. Add, edit, enable, disable, delete, change a cadence, purge kept text, switch syncing off |
+| Form records | Knowledge you write by hand (below) |
+| Schedules | Each source's mechanisms: cadence, last run, next due. Cadences are edited on the source |
+| Reports | Every run — scheduled, requested, webhook or CLI — with counts, the documents it rejected, and the error |
+| Issues | Failed runs, sources the scheduler cannot authenticate, refreshes that keep failing, and **searches that found nothing**, each with a shortcut to write the missing record |
+
+**What it can and cannot do.** The console never writes the catalog; its
+database role cannot. Triggering a sync, purging kept text, retiring a source's
+entries and publishing a record are *requests* that `kb-scheduler` executes on
+its next tick (about ten seconds), one at a time, so a request waits behind a
+sync that is already running. The screens say "queued", then "running", then
+show the run.
+
+**Editing sources.** Every change is two steps. The console shows the exact
+diff to `config/sources.yaml` and a warning for anything that matters — most
+of all that a source with `store_raw_content` makes its full text readable by
+every catalog user — and writes only after you tick that you have read it. It
+keeps your comments and your `${VAR}` placeholders, never writes a secret
+(credentials stay `*_env` names), refuses to overwrite a file that changed since
+the preview, and records each change, with the file before and after, so it can
+be undone by hand (History). A change made to the file outside the console is
+noticed and recorded too; **the file always wins**. The file is edited in place,
+which is why `kb-admin` runs as root by default (`CONTAINER_USER` changes that);
+if it cannot write the file, the console says so and stays read-only.
+
+**What the console will not write.** The scheduler resolves `${VAR}`
+placeholders and credential variable names from its whole environment -- every
+secret in `.env` -- and sends a source's
+credential to the URL the file names. So from the console a placeholder may only
+name a variable ending in `_URL`, `_URI`, `_HOST`, `_ENDPOINT` or `_DOMAIN`, and
+a `token_env` must end in `_TOKEN` or `_PAT` and not belong to another
+component (`ADMIN_*`, `POSTGRES_*`, `JWT_*`, `CREDS_*`, …). The approval also states which
+credential goes to which server. Anything else is a hand edit of the file on the
+host, which is a deliberate act there. Source ids are not case-sensitive (`Docs`
+and `docs` would write the same entries), and `form` is reserved in any case.
+
+Known limits of the editor: when a change replaces a source's whole
+`mechanisms:` block, comments inside that block are not kept; a file indented in
+a style the editor cannot reproduce (for example `- id:` flush with `sources:`)
+is refused with a parse error rather than rewritten, so edit that one by hand.
+
+**Entries of a source you deleted** stay searchable, because only a sync can
+retire an entry and nothing syncs a deleted source. The console offers to remove
+them when you delete the source, and lists any it finds afterwards. Removal
+hides them (and drops their kept text); it is reversible.
+
+### Form records
+
+For knowledge that is written nowhere else. A record has a title and a summary
+per configured language (Persian is laid out right to left), a text in
+Markdown, a type, tags, keywords, other names and an owner. Saving it queues a
+sync of the built-in `form` source, and it then behaves like any other entry:
+searchable in every language, readable with `kb_get`, soft-deleted when you
+delete the record.
+
+- **Everyone who uses the catalog can read it**, whatever their access
+  elsewhere. A record's text is always kept (that is how agents read it), so
+  the editor says so before you write; do not put a secret or a restricted
+  document in one.
+- **Generate summary** asks the summarizer model to describe the text and fills
+  the fields. It is a draft: nothing is saved until you save, you can undo it,
+  and it only fills the languages and keyword lists, never replacing a title you
+  wrote. What you save is used as written — the model is not asked again when
+  the record is synced, and editing only the summary still republishes the
+  entry. With no summarizer configured, write the summary by hand; the record
+  is still findable by its title and keywords.
+- **Read as an agent** shows the record the way `kb_get` returns it, a page at
+  a time with the same offsets and totals, once it is published.
+- Records are in the `form_record` table, so they are in a volume backup — and,
+  unlike entries, they are **not** rebuildable from any source.
+
+## Backup and restore
+
+Back up the `kb_data` volume, and keep `.env` with it: a restored database only
+accepts the passwords it was made with. What is actually irreplaceable in it is
+small: the **overrides**, the **gap log**, the **sync checkpoints**, and — if you
+use the console — the **form records** and the **source configuration history**.
+Entries, the search index and kept document text are derived — losing them costs
+one `kb sync` per source, not a restore.
+
+The schema is one migration, applied by `kb init` (which `docker compose up` runs
+before anything else starts). It records what it applied and skips the rest, so
+an upgrade is always "run `docker compose up -d --build` and the new migrations
+apply".
+
+## When something looks wrong
+
+| Symptom | Where to look |
+|---|---|
+| `kb_search` returns nothing | `kb status` — is anything catalogued? Then `kb sources` — is a source enabled, and is `approved` true? |
+| The catalog is not updating | `docker compose logs kb-scheduler`. A failing source is recorded and retried at its next cadence, not every tick |
+| `{"error": {"type": "not_approved"}}` | Syncing is switched off; the message says whether it was the file or `SOURCES_APPROVED` |
+| `{"error": {"type": "missing_credential"}}` | The named variables are unset — sync needs a service account, not a user's credential |
+| `kb check` says the summarizer is not ok | The error is in the report, and a 401 with no key sent adds the hint to set `OPENAI_API_KEY` (optional otherwise). "Not an OpenAI /models list" means the URL points at something else — a proxy, a login page |
+| A scheduled run fails with "summarizer is not usable" | The scheduler runs the same check as `kb check` before any run that summarizes, and refuses rather than catalogue documents undescribed. Fix the endpoint or `OPENAI_MODEL`/`OPENAI_API_KEY` (the error carries the endpoint's own message, e.g. a 403); the next cadence tries again with no action needed |
+| Entries exist but have no summaries | `OPENAI_BASE_URL`/`OPENAI_MODEL` are unset, or the endpoint was down when they were catalogued. Re-syncing after fixing it fills them in |
+| The nightly pass runs at the wrong hour | `TIMEZONE`. `at: "03:00"` is read in that zone; the default is UTC |
+| The console says the scheduler has not reported, or a request stays queued | `docker compose logs kb-scheduler`. Requests are served by the scheduler; a stopped one means nothing runs. A sync already running delays them |
+| The console cannot sign you in | `ADMIN_TOKEN` must be at least 32 characters and is compared exactly; repeated failures lock the address out for a few minutes |
+| The console is read-only for sources | The file is mounted read-only or owned by someone `kb-admin` does not run as — see `CONTAINER_USER` in `.env.example` |
+| A saved record never becomes "published" | The scheduler has to run the `form` source: check its logs. Records publish even with syncing switched off or an unreadable sources file |
+| `kb_get` returns `content: null` for a source with `store_raw_content: true` | The source has not been fully synced since the flag was turned on (`kb sync --source <id>`), or the document changed since the last sync — text is only served at the version its summary describes. `make kb-sources` shows the effective setting under `raw_content` |
+
+## Why it is shaped this way
+
+Three constraints explain most of the design, and are worth keeping in mind
+before changing it:
+
+- **The catalog stores no document text unless a source opts in.** Answers
+  come from the live document, read as the user, so source permissions keep
+  working and nothing goes stale behind your back. A source marked
+  `store_raw_content` trades that for reach (step 5 above): its text is kept,
+  versioned with its summary, and readable by everyone.
+- **Reading and writing are different privileges.** `kb-mcp` has a read-only
+  database role and no source credentials at all; `kb-scheduler` and `kb-cli`
+  have both. That is why a stale entry read by a client is *queued* for refresh
+  rather than refreshed on the spot.
+- **Nothing a model can call may write.** Both MCP tools are read-only.

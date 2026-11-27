@@ -1,0 +1,236 @@
+# The knowledge catalog: its database, MCP server, scheduler, and -- opt in -- the
+# webhook receiver, the operator CLI and the admin console.
+#
+#   cp .env.example .env     # set POSTGRES_PASSWORD, READER_PASSWORD
+#   docker compose up -d
+#
+# Every service but the admin console is one image (the `server` target of the
+# Dockerfile); the command and role differ. They share one tag so a single build
+# serves them all, and a profile-gated service never runs older code than the
+# catalog it reads.
+#
+# Per-role environment, on purpose (NFR-CFG-03): the query path gets an explicit
+# list and no env_file, so it can see neither the owner database credential nor
+# any source credential. Only the roles that sync hold those.
+
+x-server: &server
+  image: knowledge-manager
+  build:
+    context: .
+    target: server
+
+# The owner connection and the file locations every writing role shares.
+x-owner-env: &owner-env
+  DATABASE_URL: postgresql://${POSTGRES_USER:-kb}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@kb-db:5432/${POSTGRES_DB:-kb}
+  SOURCES_FILE: /opt/kb/config/sources.yaml
+
+volumes:
+  kb_data:
+
+services:
+  # The catalog's own Postgres. Plain Postgres: search is trigram matching on the
+  # `pg_trgm` extension, which ships with the image, so nothing here needs a
+  # special build.
+  kb-db:
+    image: postgres:15-trixie
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-kb}
+      POSTGRES_USER: ${POSTGRES_USER:-kb}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - kb_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-kb} -d ${POSTGRES_DB:-kb}"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    mem_limit: 512m
+
+  # `kb init`, once per `up`: the database roles, the schema, the grants, and
+  # config/sources.yaml from the template when it is missing. Idempotent, so it
+  # is also how an upgrade's schema change is applied. Everything else waits for
+  # it, so no service ever starts against a half-made database.
+  kb-init:
+    <<: *server
+    restart: "no"
+    # Writes the host-owned ./config. Set CONTAINER_USER=$(id -u):$(id -g) to have the
+    # file owned by you; the default is root, as a one-shot operator tool.
+    user: "${CONTAINER_USER:-0:0}"
+    depends_on:
+      kb-db:
+        condition: service_healthy
+    environment:
+      <<: *owner-env
+      READER_PASSWORD: ${READER_PASSWORD:?set READER_PASSWORD in .env}
+      ADMIN_DB_PASSWORD: ${ADMIN_DB_PASSWORD:-}
+    volumes:
+      - ./config:/opt/kb/config
+    command: ["python", "-m", "kb", "init"]
+
+  # The MCP server: two read-only tools (kb_search, kb_get). Connects as
+  # kb_reader -- reads the catalog, appends to the gap log and the refresh queue,
+  # nothing else.
+  #
+  # There is no authentication on this listener yet, so it is published on
+  # loopback only. Put something that authenticates in front of it before
+  # setting MCP_BIND to anything wider.
+  kb-mcp:
+    <<: *server
+    restart: unless-stopped
+    depends_on:
+      kb-init:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://kb_reader:${READER_PASSWORD:?set READER_PASSWORD in .env}@kb-db:5432/${POSTGRES_DB:-kb}
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "8322"
+      SUMMARY_LANGUAGES: ${SUMMARY_LANGUAGES:-en}
+    ports:
+      - "${MCP_BIND:-127.0.0.1}:${MCP_PORT:-8322}:8322"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8322), timeout=3)"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    mem_limit: 512m
+
+  # Runs sync on the cadences config/sources.yaml gives, drains the refresh queue
+  # and the console's request queue, and records every run. Its own service, not
+  # a thread inside kb-mcp: a full scrape of a large space runs for minutes and a
+  # search must never wait behind one. It is the only component that holds both
+  # source credentials and a writable database role.
+  kb-scheduler:
+    <<: *server
+    restart: unless-stopped
+    depends_on:
+      kb-init:
+        condition: service_completed_successfully
+    env_file: .env
+    environment:
+      <<: *owner-env
+    volumes:
+      - ./config/sources.yaml:/opt/kb/config/sources.yaml:ro
+    command: ["python", "-m", "kb.adapters.inbound.scheduler"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    mem_limit: 512m
+
+  # Operator commands: sync, discover, override, status, check.
+  #   docker compose run --rm kb-cli check
+  # Never started by `up`. Separate from kb-mcp on purpose: writing needs the
+  # database owner, while the query path holds the read-only role.
+  kb-cli:
+    <<: *server
+    profiles: ["cli"]
+    user: "${CONTAINER_USER:-0:0}"
+    depends_on:
+      kb-init:
+        condition: service_completed_successfully
+    env_file: .env
+    environment:
+      <<: *owner-env
+    volumes:
+      - ./config/sources.yaml:/opt/kb/config/sources.yaml
+    entrypoint: ["python", "-m", "kb"]
+
+  # GitLab push events, for seconds-fresh updates instead of the scheduler's
+  # tick. The one component that accepts an inbound connection, so: its own
+  # service, bound to 127.0.0.1 (put a reverse proxy in front if GitLab lives
+  # elsewhere), every request checked against WEBHOOK_SECRET, and no work of
+  # its own -- it queues paths the scheduler then refreshes.
+  #   docker compose --profile webhook up -d
+  kb-webhook:
+    <<: *server
+    profiles: ["webhook"]
+    restart: unless-stopped
+    depends_on:
+      kb-init:
+        condition: service_completed_successfully
+    env_file: .env
+    environment:
+      <<: *owner-env
+      WEBHOOK_HOST: 0.0.0.0
+      WEBHOOK_PORT: "8323"
+    volumes:
+      - ./config/sources.yaml:/opt/kb/config/sources.yaml:ro
+    ports:
+      - "127.0.0.1:${WEBHOOK_PORT:-8323}:8323"
+    command: ["python", "-m", "kb.adapters.inbound.webhook"]
+    mem_limit: 512m
+
+  # The admin console (spec §6.11): sync status and reports, schedules, sources
+  # and manual "form" records. Its own image, built only when you ask for it:
+  #   docker compose --profile admin up -d --build kb-admin
+  #
+  # What keeps it safe to run:
+  #  - It opens only with ADMIN_TOKEN and refuses to start without one
+  #    (and without ADMIN_DB_PASSWORD it cannot reach the database).
+  #  - Published on loopback by default; put a TLS-terminating proxy in front
+  #    (and set ADMIN_COOKIE_SECURE) before binding it wider.
+  #  - Its database role, kb_admin, reads everything and writes only its own
+  #    tables. It cannot touch the catalog: the scheduler remains the one
+  #    component that writes entries, because it is the one that holds source
+  #    credentials. The console asks it to, through a queue (sync_request).
+  #  - Deliberately NO env_file: it is handed exactly the variables below, so no
+  #    source credential ever reaches a web-facing process.
+  kb-admin:
+    image: knowledge-manager-admin
+    build:
+      context: .
+      target: admin
+    profiles: ["admin"]
+    restart: unless-stopped
+    depends_on:
+      kb-init:
+        condition: service_completed_successfully
+    # Rewrites config/sources.yaml, a host-owned bind mount `nobody` cannot
+    # write. Set CONTAINER_USER to the file's owner (uid:gid) to run unprivileged.
+    user: "${CONTAINER_USER:-0:0}"
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      DATABASE_URL: postgresql://kb_admin:${ADMIN_DB_PASSWORD:-}@kb-db:5432/${POSTGRES_DB:-kb}
+      SOURCES_FILE: /opt/kb/config/sources.yaml
+      # Empty is allowed here and refused by the console itself at startup: compose
+      # interpolates every service, so a `:?` guard would break `up` for everyone
+      # who has not configured the (opt-in) console.
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      ADMIN_HOST: 0.0.0.0
+      ADMIN_PORT: "8324"
+      ADMIN_COOKIE_SECURE: ${ADMIN_COOKIE_SECURE:-false}
+      ADMIN_SESSION_HOURS: ${ADMIN_SESSION_HOURS:-12}
+      # Behind a reverse proxy: its address, so the login lockout is per visitor.
+      ADMIN_FORWARDED_ALLOW_IPS: ${ADMIN_FORWARDED_ALLOW_IPS:-}
+      TIMEZONE: ${TIMEZONE:-UTC}
+      SUMMARY_LANGUAGES: ${SUMMARY_LANGUAGES:-en}
+      # The summarizer, for the on-demand summaries in the form editor. The model
+      # endpoint only; it is not a source credential.
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./config/sources.yaml:/opt/kb/config/sources.yaml
+    ports:
+      - "${ADMIN_BIND:-127.0.0.1}:${ADMIN_PORT:-8324}:8324"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8324/health', timeout=3)"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    mem_limit: 512m

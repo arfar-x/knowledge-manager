@@ -1,0 +1,25 @@
+# A throwaway Postgres for the database-backed tests and the end-to-end run. Not
+# the catalog's: its own file, so it never needs the deployment's .env, on
+# loopback, on tmpfs (gone when it stops).
+#
+#   docker compose -f compose.test.yaml up -d --wait
+#   TEST_DATABASE_URL=postgresql://postgres:kbtest@127.0.0.1:55432/kb_test uv run pytest
+#   docker compose -f compose.test.yaml down
+
+name: kb-test
+
+services:
+  kb-test-db:
+    image: postgres:15-trixie
+    environment:
+      POSTGRES_PASSWORD: kbtest
+      POSTGRES_DB: kb_test
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d kb_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

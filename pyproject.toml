@@ -1,0 +1,57 @@
+[project]
+name = "knowledge-manager"
+version = "0.1.0"
+description = "A knowledge catalog served over MCP: what knowledge exists in an organization, and exactly where it lives."
+readme = "README.md"
+requires-python = ">=3.12"
+# Everything the server, scheduler, webhook receiver and CLI import. The inner
+# layers (domain/, application/) use pydantic and nothing else, and that is
+# enforced by tests/test_boundaries.py: the rest are installed for the adapters
+# that need them, never reached from the rules.
+dependencies = [
+    "pydantic>=2.7,<3",
+    "psycopg[binary]>=3.2,<4",
+    "requests>=2.31,<3",
+    "PyYAML>=6.0,<7",
+    "fastmcp>=3.4,<4",
+    "starlette>=1.0,<2",
+    "uvicorn>=0.30,<1",
+    # TIMEZONE takes any IANA name; the zone data must not depend on what the
+    # base image or the host happens to ship.
+    "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+# The admin console edits sources.yaml without losing its comments or its ${VAR}
+# placeholders, which PyYAML cannot do; ruamel.yaml round-trips both. Only the
+# console's image installs it.
+admin = ["ruamel.yaml>=0.18,<1"]
+
+[project.scripts]
+kb = "kb.adapters.inbound.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruamel.yaml>=0.18,<1",
+]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+kb = [
+    "adapters/outbound/sql/*.sql",
+    "adapters/outbound/sql/migrations/*.sql",
+    "resources/*",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

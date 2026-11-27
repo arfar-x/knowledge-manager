@@ -1,0 +1,77 @@
+# Which spaces, repositories, projects and endpoints the knowledge catalog reads.
+#
+# Copy to config/sources.yaml (gitignored), or let discovery draft it for you:
+#
+#   kb discover          # print what it finds
+#   kb discover --write  # append it here, disabled, for review
+#
+# Everything discovery proposes is `enabled: false`, so nothing it finds takes
+# effect until you enable it here. `approved` is the coarse switch on top:
+# set it false (or SOURCES_APPROVED=false) to stop all syncing at once.
+#
+# ${VAR} and ${VAR:-default} work anywhere except in comments. Credentials are
+# named, never written here: the value stays in .env.
+
+approved: true
+
+defaults:
+  # Per-document cap for sources that keep their text (store_raw_content
+  # below). Larger documents keep their first part, marked truncated.
+  raw_content_max_bytes: 10485760    # 10 MB
+  mechanisms:
+    incremental:  { enabled: true,  every: 15m }
+    full_scrape:  { enabled: true,  at: "03:00" }
+    webhook:      { enabled: false }
+    lazy_refresh: { enabled: true,  stale_after: 24h }
+
+sources:
+  # A wiki space. A page's labels decide its entry type, so curation happens
+  # where the authors already work. `spec-draft`/`spec-approved` are the
+  # spec lifecycle labels: both become `spec`
+  # entries, and the label stays on the entry as a tag, so agents can tell a
+  # draft under discussion from the approved version.
+  - id: confluence-eng
+    kind: confluence
+    enabled: false
+    # Reads CONFLUENCE_BASE_URL and CONFLUENCE_PAT (or CONFLUENCE_USERNAME +
+    # CONFLUENCE_PASSWORD) from .env; CONFLUENCE_DEPLOYMENT_TYPE is `server`
+    # (default) or `cloud`. Values never go in this file.
+    spaces: [ENG]
+    type_from_labels: { kb-glossary: term, kb-product: product, kb-team: team, spec-draft: spec, spec-approved: spec }
+    exclude_labels: [archive, draft]
+
+  # Epics as product context. Most issues are work items, not knowledge, so the
+  # query is deliberately narrow.
+  - id: jira-product
+    kind: jira
+    enabled: false
+    # Reads JIRA_BASE_URL and JIRA_PAT (or JIRA_USERNAME + JIRA_PASSWORD) from
+    # .env. Values never go in this file.
+    jql: 'project = PAY AND issuetype = Epic'
+
+  # Repositories. A scope is a directory walked recursively; dir: "." is the
+  # whole repo, and a scope's type/tags are inherited by everything beneath it.
+  - id: gitlab-platform
+    kind: gitlab
+    enabled: false
+    base_url: ${GITLAB_BASE_URL:-https://your-gitlab-host}
+    token_env: GITLAB_TOKEN          # the name; the value stays in .env
+    # Keep each file's full text in the catalog, so agents can read past the
+    # summary (there is no live reader to send a client to). It makes the text
+    # readable by EVERY knowledge base user, whatever their GitLab access --
+    # leave it off for anything not everyone may read. Set false and sync to
+    # remove it again. Per source only: defaults refuses it.
+    store_raw_content: false
+    # Who may see this source (and its kept text): callers in one of these
+    # groups. Omit it, or leave it empty, for everyone. Per source only.
+    # groups: [engineering]
+    projects:
+      - path: platform/specs                 # a whole repo
+        scopes: [{ dir: ".", type: spec }]
+      - path: media-service                  # one directory inside a repo
+        ref: main                            # defaults to the default branch
+        scopes:
+          - { dir: docs/ADRs, type: spec, tags: [adr] }
+          - dir: docs
+            patterns: ["**/*.md", "**/*.mdx"]
+            exclude: ["**/CHANGELOG.md"]
