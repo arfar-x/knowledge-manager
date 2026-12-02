@@ -43,8 +43,7 @@ the service, and the sources it reads.
 - G2. Keep every answer traceable to a real document the agent actually read.
 - G3. Stay current automatically, with no manual curation step in the loop.
 - G4. Run on a plain Postgres, with no embeddings model and no dedicated
-  retrieval service -- and keep retrieval behind a port, so a semantic or graph
-  retriever can be added beside the keyword one without touching the rules (§11).
+  retrieval service -- and keep retrieval behind a port (§11).
 
 **Non-goals**
 
@@ -93,9 +92,6 @@ reviews overrides.
 | AS-06 | **Given** a generated summary an operator disagrees with, **when** they record an override, **then** search returns their text, and it survives every later sync. | done |
 | AS-07 | **Given** a new wiki space or repository, **when** the operator runs discovery, **then** it is proposed as a disabled candidate for review, not silently indexed. | done |
 
-*partial* = the domain and application behavior exists and is tested; the
-adapter that completes the scenario is not built yet.
-
 ## 5. Key entities
 
 | Entity | Fields | Notes |
@@ -122,7 +118,7 @@ adapter that completes the scenario is not built yet.
 | FR-ENT-07 | Entries MUST round-trip through JSON unchanged. | done |
 | FR-ENT-08 | Catalog timestamps MUST be kept separately from the source's own timestamps. | done |
 | FR-ENT-09 | An entry MUST expose a fetch hint, or none when no known tool can read that source. | done |
-| FR-ENT-10 | Every entry MUST carry an `audience` (default `all`); this version MUST NOT enforce it. `audience` stays informational: who may see an entry is decided by its source's groups (FR-VIS-01..09), never by this field. | done |
+| FR-ENT-10 | Every entry MUST carry an `audience` (default `all`); the service MUST NOT enforce it. `audience` stays informational: who may see an entry is decided by its source's groups (FR-VIS-01..09), never by this field. | done |
 | FR-ENT-11 | An entry MUST record the id its source knows the document by, so one entry can be re-read on its own. Entry ids are slugs, and slugs do not invert. | done |
 
 ### 6.2 Text matching — `FR-TXT`
@@ -318,8 +314,9 @@ catalog -- the console asks it to, through a queue (FR-SCH-11).
 
 A caller is whoever the front door resolved a request to (FR-VIS-10). The catalog
 never authenticates anyone itself: it takes a `Caller` -- a set of group names --
-and applies the rule below. How a request becomes a `Caller` is deliberately open
-(§11); until something resolves it, every caller is anonymous.
+and applies the rule below. The service does not authenticate callers;
+`resolve_caller` is the extension point (§11). Without a resolver, every caller
+is anonymous.
 
 | id | Requirement | Status |
 |---|---|---|
@@ -352,7 +349,7 @@ and applies the rule below. How a request becomes a `Caller` is deliberately ope
 | id | Requirement | Status |
 |---|---|---|
 | NFR-DEP-01 | The catalog MUST have its own database instance, on a plain Postgres image: search needs only the `pg_trgm` extension that ships with it. | done |
-| NFR-DEP-02 | The MCP server MUST be published on a loopback address unless the operator widens `MCP_BIND`, and MUST be the only service in the module that publishes the catalog. Every other service except the webhook receiver and the console MUST publish nothing. | done |
+| NFR-DEP-02 | The MCP server MUST be published on a loopback address unless the operator widens `MCP_BIND`, and MUST be the only service in the deployment that publishes the catalog. Every other service except the webhook receiver and the console MUST publish nothing. | done |
 | NFR-DEP-03 | Scheduled work MUST run in its own service, not inside the MCP server. | done |
 | NFR-DEP-04 | The webhook receiver MUST be a separate component on a private interface. | done |
 | NFR-DEP-05 | The query path MUST use a least-privilege database role. | done |
@@ -450,7 +447,7 @@ sources:
 ### 8.4 The MCP endpoint
 
 One listener: `MCP_HOST`:`MCP_PORT` (8322), path `/mcp`, streamable HTTP.
-It carries no authentication yet, so it is published on loopback by default
+It carries no authentication, so it is published on loopback by default
 (NFR-DEP-02); the caller is whatever `resolve_caller` says (FR-VIS-10).
 
 ## 9. Freshness mechanisms
@@ -483,17 +480,16 @@ on every tick.
 - C5. Source documents and model drafts are untrusted input: data to store,
   never instructions to act on.
 - C6. A source marked `store_raw_content` makes its documents' full text
-  readable through `kb_get` by every user of the catalog, whatever their
-  access in the source system. Like C4, this is an operator's decision, made per
+  readable through `kb_get` by every caller who can see the entry, whatever
+  their access in the source system. Like C4, this is an operator's decision, made per
   source in tracked configuration; there is no per-user check. Turning the flag
   off and syncing removes the text (FR-CNT-05).
-  Read "every user of the catalog" as "every caller who can see the entry":
-  stored text follows its source's groups (FR-VIS-09).
+  Stored text follows its source's groups (FR-VIS-09).
 
 ## 11. Out of scope
 
-Authentication and authorization of callers: how a request becomes a `Caller` is
-open, and the seam for it is `resolve_caller` (FR-VIS-10). Embeddings; per-entry
+Authentication and authorization of callers: the service does not authenticate
+callers; `resolve_caller` is the extension point (FR-VIS-10). Embeddings; per-entry
 or per-user enforcement (per-source group visibility is in scope, §6.12; per-team
 enforcement below the source is not); per-user access to stored content (C6 is
 all or nothing per source, narrowed to the source's groups); chunk-level indexing
@@ -501,9 +497,8 @@ of document bodies, including searching stored content (FR-CNT-09); Confluence
 and Jira webhooks; write tools that let a client create entries (the admin
 console, §6.11, is operated by a person and is not a tool a client can call).
 
-**Retrieval is behind a port.** Semantic search and graph-shaped questions are
-expected next steps and nothing here blocks them: the use cases depend on the
-`EntryStore` port, not on Postgres, and the boundary test keeps it that way.
+**Retrieval is behind a port.** The use cases depend on the `EntryStore` port,
+not on Postgres, and the boundary test keeps it that way.
 
 ## 12. Traceability and verification
 
@@ -520,34 +515,4 @@ expected next steps and nothing here blocks them: the use cases depend on the
 - **End to end.** `e2e/run.py` runs the console, the scheduler and the MCP server
   as real processes against a throwaway database and a browser.
 - **Retrieval quality.** About 30 real questions run by hand, recording how many
-  return the right entry in the top 3 — the number that decides whether
-  embeddings are worth adding.
-
-## 13. Delivery phases
-
-| Phase | Contents | Status |
-|---|---|---|
-| 1 | Specification | done |
-| 2 | Pure rules: normalization, ids and hashing, ranking, override merging, validation | done |
-| 3 | Use cases against in-memory fakes: search, reconcile | done |
-| 4 | Storage: Postgres adapter and schema | done |
-| 5 | Front doors: CLI and the MCP server | done |
-| 6 | Sources: Confluence, Jira and GitLab, plus discovery | done |
-| 7 | The four freshness mechanisms, the scheduler, the webhook receiver | done |
-| 8 | Operator documentation and `kb init` | done |
-| 9 | Opt-in raw content (§6.10) | done |
-| 10 | The admin console (§6.11) and its request queue | done |
-| 11 | Standalone: own repository, plain Postgres, one schema, uv lockfile, caller resolution left open | done |
-
-## 14. Open questions
-
-| id | Question | Blocking |
-|---|---|---|
-| Q1 | How callers are authenticated and mapped to groups (FR-VIS-10's resolver). | No — every caller is anonymous until it is answered. |
-| Q2 | Whether an embeddings endpoint will exist; if one does, hybrid retrieval is added behind the existing store port. | No |
-
-## 15. Change log
-
-| Version | Date | Change |
-|---|---|---|
-| 3.0.0 | 2026-11-27 | Extracted as a standalone service. Removed the agent-integration requirements and the two-listener, token-verifying front door (with its trust-header pair): who is asking is now a replaceable resolver, anonymous by default (FR-VIS-10/11). Added §6.9 `kb init` (FR-INI-01..05), which replaces the setup scripts. The schema is one migration on a plain Postgres image; the admin console is its own image (NFR-DEP-11). Ideas not built are kept outside the spec. |
+  return the right entry in the top 3.

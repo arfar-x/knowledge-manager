@@ -56,7 +56,7 @@ tests, the end-to-end run and the images. Node 22+ only for `frontend/` and `e2e
 
 ```bash
 uv sync                          # environment from uv.lock
-uv run pytest                    # unit tests; no services; well under a second
+uv run pytest                    # unit tests; no services
 uv run pytest tests/domain       # a subset; `-k <name>` selects by name
 uv run kb --help                 # the CLI (also `python -m kb`)
 ```

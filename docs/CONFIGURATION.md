@@ -45,7 +45,7 @@ All live in `.env` unless a row says otherwise.
 | `SUMMARY_LANGUAGES` | no | `en` | Comma-separated, e.g. `en,fa`. Every entry is catalogued in each, which is what lets a question in one language find a document written in another. The MCP server names these in `kb_search`'s description. |
 | `TIMEZONE` | no | `UTC` | IANA name (e.g. `UTC`). The nightly full scrape's `at: "03:00"` means 03:00 *here*; everything else compares instants and is unaffected. An unknown name fails at startup. |
 | `SOURCES_APPROVED` | no | `true` | The kill switch: `false` stops every source syncing without editing `sources.yaml`. Overrides the file's own `approved:`, and every command reports which one it used. |
-| `MCP_BIND` / `MCP_PORT` | no | `127.0.0.1` / `8322` | Where the MCP server is published on the host (read by `compose.yaml`). **There is no authentication yet**, so keep it on loopback unless something in front of it authenticates. |
+| `MCP_BIND` / `MCP_PORT` | no | `127.0.0.1` / `8322` | Where the MCP server is published on the host (read by `compose.yaml`). **There is no authentication**, so keep it on loopback unless something in front of it authenticates. |
 | `WEBHOOK_SECRET` | for the webhook | none | Without it the receiver refuses to start. Set the same value in GitLab's webhook settings. |
 | `WEBHOOK_PORT` | no | `8323` | Host port, bound to `127.0.0.1` only. |
 
@@ -74,9 +74,9 @@ Set by compose or the image, not by you:
 | `DATABASE_URL` | Built per service: `kb-mcp` connects as `kb_reader`, the console as `kb_admin`, everything else as the owner. Set it yourself only to run the CLI against the catalog from elsewhere. |
 | `MCP_HOST` | `0.0.0.0` in the container so the published port reaches it; default `127.0.0.1` outside. |
 | `WEBHOOK_HOST` | `0.0.0.0` in the container; the host side is bound to loopback. |
-| `SOURCES_FILE` | `/opt/config/sources.yaml`: where compose mounts `config/sources.yaml`. Only sync and discovery load it; the MCP server never does, so a malformed source config cannot break search. |
+| `SOURCES_FILE` | `/opt/kb/config/sources.yaml`: where compose mounts `config/sources.yaml`. Only sync and discovery load it; the MCP server never does, so a malformed source config cannot break search. |
 
-Two query-path tunables exist in code but are deliberately not operator-facing:
+Two query-path settings are not configurable through `.env`:
 `SEARCH_DEFAULT_LIMIT` (hits returned when a caller doesn't say, `8`) and
 `STALE_AFTER_HOURS` (how long an entry may go unverified before results mark
 it `stale`, `24`).
@@ -93,8 +93,8 @@ environment the sync services have -- that is, `.env`.
 `groups: [name, ...]` on a source restricts who sees its entries (and its kept
 text) to callers in one of those groups; no `groups:` or an empty list means
 everyone. Names are 1-128 characters, no comma or control character, no
-duplicates, and the key is refused under `defaults`. Until callers can be told
-apart, every caller is anonymous and sees only sources without `groups:`.
+duplicates, and the key is refused under `defaults`. Every caller is
+anonymous and sees only sources without `groups:`.
 
 ## Backup
 

@@ -82,7 +82,7 @@ docker compose --profile cli run --rm kb-cli status
 [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).
 
 > [!WARNING]
-> **There is no authentication on the MCP endpoint yet.** It is published on
+> **There is no authentication on the MCP endpoint.** It is published on
 > loopback only, and every caller is anonymous: it sees only sources with no
 > `groups:`. Do not widen `MCP_BIND` without something in front of it.
 
@@ -106,7 +106,7 @@ Python 3.12+ and [`uv`](https://docs.astral.sh/uv/). The environment is built fr
 
 ```bash
 uv sync
-uv run pytest                      # no services needed; well under a second
+uv run pytest                      # no services needed
 ```
 
 🐘 The Postgres-backed tests skip unless they have a database. Give them a throwaway one:
@@ -141,8 +141,7 @@ compose.yaml  compose.test.yaml  Dockerfile  .env.example
 
 Dependencies point inward only: `adapters → application → domain`. A test
 (`tests/test_boundaries.py`) fails if `domain/` or `application/` imports a database
-driver, HTTP client or anything that does I/O. That split is what lets a new
-retriever or source be added beside the existing ones without touching the rules.
+driver, HTTP client or anything that does I/O.
 
 🤝 [`AGENTS.md`](AGENTS.md) has the conventions for working in it.
 

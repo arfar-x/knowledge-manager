@@ -32,7 +32,7 @@ deployment that is `docker compose run --rm kb-cli <command>`.
 ## Reaching the catalog
 
 The MCP endpoint is `http://127.0.0.1:8322/mcp` (streamable HTTP). **It has no
-authentication yet**, so it is published on loopback only, and every caller is
+authentication**, so it is published on loopback only, and every caller is
 anonymous: it sees the sources with no `groups:` and nothing else. Before you
 widen `MCP_BIND`, decide what is left unrestricted -- `groups:` in
 `config/sources.yaml` is the only switch there is, and a source with kept text
@@ -195,11 +195,11 @@ sources:
 ```
 
 Who is "in a group" is decided by whatever resolves a request to a caller
-(`resolve_caller`, spec FR-VIS-10) -- and nothing does yet, so today only
+(`resolve_caller`, spec FR-VIS-10). The MCP server has no resolver, so only
 sources without `groups:` are reachable over MCP. The rules to know:
 
-- A caller with no group information -- today, every caller -- sees only sources
-  without `groups:`.
+- A caller with no group information -- over MCP, every caller -- sees only
+  sources without `groups:`.
   Restricted entries do not appear in search, counts or limits, and reading one
   by id answers "not found", exactly like an id that does not exist.
 - Kept text (`store_raw_content`) follows its source: it is as visible as the
@@ -404,12 +404,9 @@ apply".
 | The console cannot sign you in | `ADMIN_TOKEN` must be at least 32 characters and is compared exactly; repeated failures lock the address out for a few minutes |
 | The console is read-only for sources | The file is mounted read-only or owned by someone `kb-admin` does not run as — see `CONTAINER_USER` in `.env.example` |
 | A saved record never becomes "published" | The scheduler has to run the `form` source: check its logs. Records publish even with syncing switched off or an unreadable sources file |
-| `kb_get` returns `content: null` for a source with `store_raw_content: true` | The source has not been fully synced since the flag was turned on (`kb sync --source <id>`), or the document changed since the last sync — text is only served at the version its summary describes. `make kb-sources` shows the effective setting under `raw_content` |
+| `kb_get` returns `content: null` for a source with `store_raw_content: true` | The source has not been fully synced since the flag was turned on (`kb sync --source <id>`), or the document changed since the last sync — text is only served at the version its summary describes. `kb sources` shows the effective setting under `raw_content` |
 
-## Why it is shaped this way
-
-Three constraints explain most of the design, and are worth keeping in mind
-before changing it:
+## Design constraints
 
 - **The catalog stores no document text unless a source opts in.** Answers
   come from the live document, read as the user, so source permissions keep

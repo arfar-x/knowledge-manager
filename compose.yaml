@@ -76,7 +76,7 @@ services:
   # kb_reader -- reads the catalog, appends to the gap log and the refresh queue,
   # nothing else.
   #
-  # There is no authentication on this listener yet, so it is published on
+  # There is no authentication on this listener, so it is published on
   # loopback only. Put something that authenticates in front of it before
   # setting MCP_BIND to anything wider.
   kb-mcp:
