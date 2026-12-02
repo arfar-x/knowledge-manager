@@ -20,6 +20,7 @@ FORBIDDEN_PREFIXES = (
     "psycopg",
     "requests",
     "httpx",
+    "httpx2",
     "fastmcp",
     "yaml",
     "urllib3",
