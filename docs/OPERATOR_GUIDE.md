@@ -33,11 +33,11 @@ deployment that is `docker compose run --rm kb-cli <command>`.
 
 The MCP endpoint is `http://127.0.0.1:8322/mcp` (streamable HTTP). Out of the
 box **it has no authentication**: it is published on loopback only, and every
-caller is anonymous -- it sees the sources with no `groups:` and nothing else.
-Two ways to put something in front of it: require logins through an OIDC
-provider (next section), or put an authenticating proxy on the port. Either
+caller is anonymous -- it sees the sources with no `groups:` or `roles:` and
+nothing else. Two ways to put something in front of it: require logins through an
+OIDC provider (next section), or put an authenticating proxy on the port. Either
 way, before you widen `MCP_BIND` decide what is left unrestricted -- `groups:`
-in `config/sources.yaml` is the only switch there is, and a source with kept
+and `roles:` in `config/sources.yaml` are the switches, and a source with kept
 text (`store_raw_content`) hands over that text too.
 
 ## Requiring logins (optional)
@@ -230,7 +230,7 @@ roughly 20 MB before Postgres compresses them. `kb status` shows the
 documents kept, how many were truncated, their text size and the table's size
 on disk under `raw_content`.
 
-### 6. Optionally, restrict a source to groups
+### 6. Optionally, restrict a source to groups or roles
 
 A source with `groups:` is visible only to callers who are in one of them:
 
@@ -242,26 +242,41 @@ sources:
     groups: [engineering]      # no groups, or [], = everyone
 ```
 
-Who is "in a group" is decided at the front door: with `OIDC_ISSUER` and
-`OIDC_AUDIENCE` set, from the token's `groups` claim (above); without them,
-every caller is anonymous. So out of the box only sources without `groups:`
-are reachable over MCP. The rules to know:
+A source with `roles:` is gated by role, ahead of its groups: only callers holding
+one of those roles see it, and its `groups` are then ignored for access:
 
-- A caller with no group information -- anonymous callers today -- sees only
-  sources without `groups:`.
+```yaml
+sources:
+  - id: finance-reports
+    kind: confluence
+    spaces: [FIN]
+    roles: [finance-reader]    # names a role = only role holders see it
+```
+
+Who holds a role or is "in a group" is decided at the front door: with
+`OIDC_ISSUER` and `OIDC_AUDIENCE` set, from the token's `roles` and `groups`
+claims (above); without them, every caller is anonymous. So out of the box only
+sources with neither `groups:` nor `roles:` are reachable over MCP. The rules to
+know:
+
+- A caller with no group or role information -- anonymous callers today -- sees
+  only sources with neither `groups:` nor `roles:`.
   Restricted entries do not appear in search, counts or limits, and reading one
   by id answers "not found", exactly like an id that does not exist.
+- A role gate is not bypassed by a group: a caller in the source's groups but
+  holding none of its roles still cannot see it.
 - Kept text (`store_raw_content`) follows its source: it is as visible as the
   entry.
-- The scheduler writes the groups to the catalog database within a tick of the
-  file changing, and before it writes any entry of that source. Removing a
-  source from the file does not widen access: its groups stay in force while
-  it still has entries, until the entries are retired.
-- A source with no recorded groups at all is hidden from everyone (fail
-  closed). A new source is recorded as unrestricted until you add `groups:`.
+- The scheduler writes a source's visibility to the catalog database within a
+  tick of the file changing, and before it writes any entry of that source.
+  Removing a source from the file does not widen access: its visibility stays in
+  force while it still has entries, until the entries are retired.
+- A source with no recorded visibility at all is hidden from everyone (fail
+  closed). A new source is recorded as unrestricted until you add `groups:` or
+  `roles:`.
 - The CLI, scheduler and admin console are operator tools and see everything.
-  The console shows each source's groups but does not edit them: change the
-  line in `sources.yaml`.
+  The console does not edit visibility: change the `groups:` / `roles:` line in
+  `sources.yaml`.
 
 ## How it stays current
 

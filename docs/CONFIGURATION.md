@@ -104,7 +104,13 @@ environment the sync services have -- that is, `.env`.
 text) to callers in one of those groups; no `groups:` or an empty list means
 everyone. Names are 1-128 characters, no comma or control character, no
 duplicates, and the key is refused under `defaults`. Every caller is
-anonymous and sees only sources without `groups:`.
+anonymous and sees only sources without `groups:` or `roles:`.
+
+`roles: [name, ...]` follows the same naming rules and, when present, gates the
+source ahead of its groups: only callers holding one of those roles see it, and
+its `groups` are then ignored for access. An empty `roles` falls back to the
+group rule. The role names are matched against the `roles` claim of a verified
+token (§ Caller authentication).
 
 ## Backup
 

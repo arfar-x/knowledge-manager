@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from kb.domain.content import RawContent
 from kb.domain.entry import Entry, EntryType
 from kb.domain.merge import Override
-from kb.domain.visibility import Caller
+from kb.domain.visibility import Caller, SourceAccess
 
 
 class ContentSlice(BaseModel):
@@ -146,16 +146,19 @@ class EntryStore(Protocol):
 
 @runtime_checkable
 class SourceVisibility(Protocol):
-    """Which groups may see each source (spec §6.12). Written by the scheduler
-    from `sources.yaml`; read inside the store's queries."""
+    """Who may see each source (spec §6.12). Written by the scheduler from
+    `sources.yaml`; read inside the store's queries."""
 
-    def apply_visibility(self, groups_by_source: Mapping[str, Sequence[str]], *, at: datetime) -> None:
+    def apply_visibility(
+        self, visibility_by_source: Mapping[str, SourceAccess], *, at: datetime
+    ) -> None:
         """Make the table say exactly this for the configured sources, and drop
         the rows of sources that are no longer configured and have no live
         entries (FR-VIS-05). A row of a removed source that still has entries
         is left as it was."""
         ...
 
-    def source_groups(self) -> dict[str, tuple[str, ...]]:
-        """Every row: source id to its groups (empty = unrestricted)."""
+    def source_access(self) -> dict[str, SourceAccess]:
+        """Every row: source id to who may see it (empty groups and roles =
+        unrestricted)."""
         ...

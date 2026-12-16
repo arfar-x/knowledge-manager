@@ -37,7 +37,7 @@ from kb.domain.entry import Entry, EntryType
 from kb.domain.merge import Override, apply_override
 from kb.domain.policies import is_indexable
 from kb.domain.text import normalize_all
-from kb.domain.visibility import Caller
+from kb.domain.visibility import Caller, SourceAccess
 
 #: Shipped inside the package, so an installed wheel and a checkout find the same files.
 SQL_DIR = Path(__file__).resolve().parent / "sql"
@@ -75,7 +75,11 @@ SELECT s.entry_id,
    AND (%(operator)s OR EXISTS (
          SELECT 1 FROM entry e JOIN source_visibility v ON v.source_id = e.source_id
           WHERE e.id = s.entry_id
-            AND (cardinality(v.groups) = 0 OR v.groups && %(groups)s::text[])))
+            -- A source that names roles is visible only to a caller holding one
+            -- of them (its groups then ignored); otherwise the group rule.
+            AND ((cardinality(v.roles) > 0 AND v.roles && %(roles)s::text[])
+              OR (cardinality(v.roles) = 0
+                  AND (cardinality(v.groups) = 0 OR v.groups && %(groups)s::text[])))))
    AND (t.term %%> s.haystack OR s.haystack LIKE '%%' || t.term || '%%')
  GROUP BY s.entry_id
 HAVING SUM({TITLE_WEIGHT} * word_similarity(t.term, s.title_norm)
@@ -161,26 +165,37 @@ class PostgresEntryStore:
                    AND (%(operator)s OR EXISTS (
                         SELECT 1 FROM source_visibility v
                          WHERE v.source_id = e.source_id
-                           AND (cardinality(v.groups) = 0 OR v.groups && %(groups)s::text[])))
+                           -- Roles gate it (FR-VIS-13): a source that names
+                           -- roles is visible only to a caller holding one.
+                           AND ((cardinality(v.roles) > 0 AND v.roles && %(roles)s::text[])
+                             OR (cardinality(v.roles) = 0
+                                 AND (cardinality(v.groups) = 0 OR v.groups && %(groups)s::text[])))))
                 """,
-                {"id": entry_id, "operator": caller.operator, "groups": sorted(caller.groups)},
+                {"id": entry_id, "operator": caller.operator, "roles": sorted(caller.roles), "groups": sorted(caller.groups)},
             )
             row = cursor.fetchone()
         return Entry.model_validate(row["data"]) if row else None
 
     # -- visibility (spec §6.12) -------------------------------------------
-    def apply_visibility(self, groups_by_source, *, at: datetime) -> None:
+    def apply_visibility(self, visibility_by_source, *, at: datetime) -> None:
         with self._connection.transaction(), self._connection.cursor() as cursor:
-            for source_id, groups in groups_by_source.items():
+            for source_id, access in visibility_by_source.items():
                 cursor.execute(
                     """
-                    INSERT INTO source_visibility (source_id, groups, updated_at)
-                    VALUES (%(id)s, %(groups)s::text[], %(at)s)
+                    INSERT INTO source_visibility (source_id, groups, roles, updated_at)
+                    VALUES (%(id)s, %(groups)s::text[], %(roles)s::text[], %(at)s)
                     ON CONFLICT (source_id) DO UPDATE
-                       SET groups = EXCLUDED.groups, updated_at = EXCLUDED.updated_at
+                       SET groups = EXCLUDED.groups, roles = EXCLUDED.roles,
+                           updated_at = EXCLUDED.updated_at
                      WHERE source_visibility.groups IS DISTINCT FROM EXCLUDED.groups
+                        OR source_visibility.roles IS DISTINCT FROM EXCLUDED.roles
                     """,
-                    {"id": source_id, "groups": list(groups), "at": at},
+                    {
+                        "id": source_id,
+                        "groups": sorted(access.groups),
+                        "roles": sorted(access.roles),
+                        "at": at,
+                    },
                 )
             # A source nobody configures any more keeps its row while it has
             # live entries, so retiring them stays a separate, visible step.
@@ -191,13 +206,18 @@ class PostgresEntryStore:
                    AND NOT EXISTS (SELECT 1 FROM entry e
                                     WHERE e.source_id = v.source_id AND e.deleted_at IS NULL)
                 """,
-                {"configured": list(groups_by_source)},
+                {"configured": list(visibility_by_source)},
             )
 
-    def source_groups(self) -> dict[str, tuple[str, ...]]:
+    def source_access(self) -> dict[str, SourceAccess]:
         with self._connection.cursor() as cursor:
-            cursor.execute("SELECT source_id, groups FROM source_visibility")
-            return {row["source_id"]: tuple(row["groups"]) for row in cursor.fetchall()}
+            cursor.execute("SELECT source_id, groups, roles FROM source_visibility")
+            return {
+                row["source_id"]: SourceAccess(
+                    groups=frozenset(row["groups"]), roles=frozenset(row["roles"])
+                )
+                for row in cursor.fetchall()
+            }
 
     def get_many(self, entry_ids: Sequence[str]) -> dict[str, Entry]:
         if not entry_ids:
@@ -255,6 +275,7 @@ class PostgresEntryStore:
                     "tags": list(tags) if tags else None,
                     "limit": limit,
                     "operator": caller.operator,
+                    "roles": sorted(caller.roles),
                     "groups": sorted(caller.groups),
                 },
             )

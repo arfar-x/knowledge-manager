@@ -31,7 +31,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from kb.config import process_environment
-from kb.domain.visibility import group_problem
+from kb.domain.visibility import SourceAccess, group_problem
 from kb.domain.content import (
     DEFAULT_RAW_CONTENT_MAX_BYTES,
     MIN_RAW_CONTENT_MAX_BYTES,
@@ -70,6 +70,10 @@ PER_SOURCE_ONLY = {
     "groups": (
         "groups is decided per source -- restrict each source by name, so a source added "
         "later is never silently hidden or shown by a line it never saw (FR-VIS-02)"
+    ),
+    "roles": (
+        "roles is decided per source -- restrict each source by role, so a source added "
+        "later is never silently hidden or shown by a line it never saw (FR-VIS-13)"
     ),
     "store_raw_content": (
         "store_raw_content is decided per source -- set it on each source that should "
@@ -210,6 +214,19 @@ class _BaseSource(BaseModel):
             raise ValueError("groups lists a name more than once")
         return value
 
+    @field_validator("roles")
+    @classmethod
+    def _roles_are_usable_names(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        # Same shape as groups (FR-VIS-13): roles are names compared against a
+        # token's `roles` claim, so they must be as safe to put in an SQL array.
+        for name in value:
+            problem = group_problem(name, "role")
+            if problem:
+                raise ValueError(problem)
+        if len(set(value)) != len(value):
+            raise ValueError("roles lists a name more than once")
+        return value
+
     enabled: bool = False  # discovery writes candidates disabled; opt in by hand
     mechanisms: Mechanisms = Field(default_factory=Mechanisms)
     #: Keep each document's text in the catalog, readable through `kb_get` by
@@ -220,6 +237,10 @@ class _BaseSource(BaseModel):
     #: Who may see this source's entries (spec §6.12). Empty = everyone,
     #: including callers with no group information.
     groups: tuple[str, ...] = ()
+    #: Who may see this source's entries by role (spec §6.12, FR-VIS-13). A
+    #: source that names roles is visible only to callers holding one of them,
+    #: and its `groups` are then ignored for access. Empty = the group rule.
+    roles: tuple[str, ...] = ()
     #: Overrides `defaults.raw_content_max_bytes` for this source.
     raw_content_max_bytes: int | None = Field(default=None, ge=MIN_RAW_CONTENT_MAX_BYTES)
 
@@ -327,10 +348,15 @@ class SourcesConfig(BaseModel):
         max_bytes = source.raw_content_max_bytes or self.defaults.raw_content_max_bytes
         return ContentPolicy(store=source.store_raw_content, max_bytes=max_bytes)
 
-    def visibility(self) -> dict[str, tuple[str, ...]]:
-        """Source id to the groups that may see it, for every configured
-        source -- enabled or not, so switching a source off never exposes it."""
-        return {source.id: tuple(source.groups) for source in self.sources}
+    def visibility(self) -> dict[str, SourceAccess]:
+        """Source id to who may see it, for every configured source -- enabled
+        or not, so switching a source off never exposes it."""
+        return {
+            source.id: SourceAccess(
+                groups=frozenset(source.groups), roles=frozenset(source.roles)
+            )
+            for source in self.sources
+        }
 
     def require_approved(self) -> None:
         if not self.approved:

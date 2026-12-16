@@ -8,7 +8,7 @@ from kb.application.use_cases.get_entry import GetEntry
 from kb.application.use_cases.search_catalog import SearchCatalog
 from kb.domain.content import prepare
 from kb.domain.entry import Entry, EntryType, Location
-from kb.domain.visibility import Caller
+from kb.domain.visibility import Caller, SourceAccess
 from tests.application.fakes import FakeClock, FakeEntryStore
 
 NOW = datetime(2026, 10, 25, 12, 0, tzinfo=timezone.utc)
@@ -32,7 +32,9 @@ def catalog():
     store = FakeEntryStore()
     store.upsert(entry("open"))
     store.upsert(entry("eng-only"))
-    store.apply_visibility({"open": (), "eng-only": ("eng",)}, at=NOW)
+    store.apply_visibility(
+        {"open": SourceAccess(), "eng-only": SourceAccess(groups=["eng"])}, at=NOW
+    )
     store.put_content("eng-only:1", prepare("secret text", 10_000), source_version="v1")
     clock = FakeClock(NOW)
     return store, SearchCatalog(store, clock), GetEntry(store, clock)
@@ -87,8 +89,32 @@ def test_a_source_without_a_row_is_invisible_to_everyone_but_operators():
 def test_a_removed_sources_row_survives_while_it_has_entries():
     # Covers: FR-VIS-05
     store, _, _ = catalog()
-    store.apply_visibility({"open": ()}, at=NOW)
-    assert store.source_groups() == {"open": (), "eng-only": ("eng",)}
+    store.apply_visibility({"open": SourceAccess()}, at=NOW)
+    assert store.source_access() == {"open": SourceAccess(), "eng-only": SourceAccess(groups=["eng"])}
     store.mark_missing(store.ids_for_source("eng-only"), at=NOW)
-    store.apply_visibility({"open": ()}, at=NOW)
-    assert store.source_groups() == {"open": ()}
+    store.apply_visibility({"open": SourceAccess()}, at=NOW)
+    assert store.source_access() == {"open": SourceAccess()}
+
+
+def test_roles_gate_who_sees_a_source_through_the_use_cases():
+    # Covers: FR-VIS-13
+    store = FakeEntryStore()
+    store.upsert(entry("open"))
+    store.upsert(entry("finance"))
+    store.apply_visibility(
+        {"open": SourceAccess(), "finance": SourceAccess(roles=["finance-reader"])},
+        at=NOW,
+    )
+    clock = FakeClock(NOW)
+    search, get = SearchCatalog(store, clock), GetEntry(store, clock)
+
+    anon = Caller.anonymous()
+    assert ids(search.execute(["refund"], caller=anon)) == {"open:1"}
+    assert get.execute("finance:1", caller=anon) is None
+
+    holder = Caller(roles=["finance-reader"])
+    assert ids(search.execute(["refund"], caller=holder)) == {"open:1", "finance:1"}
+    assert get.execute("finance:1", caller=holder) is not None
+
+    # A group is not a bypass: sharing no role, the group member stays out.
+    assert ids(search.execute(["refund"], caller=Caller.in_groups(["finance"]))) == {"open:1"}

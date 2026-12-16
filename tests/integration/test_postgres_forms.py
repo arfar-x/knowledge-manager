@@ -74,11 +74,12 @@ def test_a_record_reaches_the_searchable_catalog_with_its_text_readable_by_page(
     from kb.container import NullSummarizer
     from kb.domain.content import ContentPolicy
     from kb.domain.identity import entry_id_for
+    from kb.domain.visibility import SourceAccess
 
     clock = SystemClock(timezone.utc)
     forms.create(record(), at=T0)
     # What the scheduler does before any run: the source's visibility row.
-    store.apply_visibility({"form": ()}, at=T0)
+    store.apply_visibility({"form": SourceAccess()}, at=T0)
     reconcile = ReconcileDocument(store, PresetSummarizer(NullSummarizer()), clock)
     sync = SyncSource(store, reconcile, clock)
 

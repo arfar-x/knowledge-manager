@@ -24,7 +24,7 @@ from kb.domain.entry import Entry, EntryType
 from kb.domain.merge import Override
 from kb.domain.runs import INTERRUPTED, RunStatus, Trigger, final_status
 from kb.domain.text import normalize, normalize_all
-from kb.domain.visibility import Caller
+from kb.domain.visibility import Caller, SourceAccess
 
 
 class FakeClock:
@@ -49,10 +49,11 @@ class FakeEntryStore:
         self.contents: dict[str, tuple[RawContent, str | None]] = {}
         self.upserts = 0
         self.touches = 0
-        #: source id -> groups (empty = unrestricted); no key = invisible, as in
-        #: the real table. `upsert` adds an unrestricted row for a new source,
-        #: standing in for the scheduler having recorded it first.
-        self.visibility: dict[str, tuple[str, ...]] = {}
+        #: source id -> who may see it (empty groups and roles = unrestricted);
+        #: no key = invisible, as in the real table. `upsert` adds an
+        #: unrestricted row for a new source, standing in for the scheduler
+        #: having recorded it first.
+        self.visibility: dict[str, SourceAccess] = {}
 
     # -- reads -------------------------------------------------------------
     def get(self, entry_id: str) -> Entry | None:
@@ -61,21 +62,21 @@ class FakeEntryStore:
     def _visible(self, entry: Entry, caller: Caller) -> bool:
         if caller.operator:
             return True
-        groups = self.visibility.get(entry.source_id)
-        return groups is not None and caller.can_see(groups)
+        access = self.visibility.get(entry.source_id)
+        return access is not None and caller.can_see(access)
 
     def get_visible(self, entry_id: str, caller: Caller) -> Entry | None:
         entry = self.entries.get(entry_id)
         return entry if entry is not None and self._visible(entry, caller) else None
 
-    def apply_visibility(self, groups_by_source, *, at) -> None:
-        for source_id, groups in groups_by_source.items():
-            self.visibility[source_id] = tuple(groups)
+    def apply_visibility(self, visibility_by_source, *, at) -> None:
+        for source_id, access in visibility_by_source.items():
+            self.visibility[source_id] = access
         for source_id in list(self.visibility):
-            if source_id not in groups_by_source and not self.ids_for_source(source_id):
+            if source_id not in visibility_by_source and not self.ids_for_source(source_id):
                 del self.visibility[source_id]
 
-    def source_groups(self) -> dict[str, tuple[str, ...]]:
+    def source_access(self) -> dict[str, SourceAccess]:
         return dict(self.visibility)
 
     def get_many(self, entry_ids: Sequence[str]) -> dict[str, Entry]:
@@ -134,7 +135,7 @@ class FakeEntryStore:
 
     # -- writes ------------------------------------------------------------
     def upsert(self, entry: Entry) -> None:
-        self.visibility.setdefault(entry.source_id, ())
+        self.visibility.setdefault(entry.source_id, SourceAccess())
         self.entries[entry.id] = entry
         self.upserts += 1
 

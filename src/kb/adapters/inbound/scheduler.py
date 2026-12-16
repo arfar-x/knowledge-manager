@@ -39,6 +39,7 @@ from kb.application.use_cases.sync_source import Mode
 from kb.config import process_environment
 from kb.domain.content import ContentPolicy
 from kb.domain.runs import Trigger
+from kb.domain.visibility import SourceAccess
 from kb.sources_config import FORM_SOURCE_ID, ConfigError, SourcesConfig, load
 
 logger = logging.getLogger("kb.scheduler")
@@ -104,9 +105,9 @@ class Scheduler:
         #: When the manual records were last found out of step with the catalog
         #: and published, so a persistent failure is retried, not hammered.
         self._forms_attempted: datetime | None = None
-        #: The groups last written to `source_visibility`, so an unchanged
+        #: The access last written to `source_visibility`, so an unchanged
         #: configuration costs no write per tick.
-        self._applied_visibility: dict[str, tuple[str, ...]] | None = None
+        self._applied_visibility: dict[str, SourceAccess] | None = None
         # Optional collaborators: a container without them (a unit test of one
         # concern) simply has no history, queue or heartbeat.
         self._runs = getattr(container, "runs", None)
@@ -193,7 +194,7 @@ class Scheduler:
     def _apply_visibility(self, config: SourcesConfig | None, *, force: bool = False) -> None:
         """Make `source_visibility` say what the configuration says.
 
-        On every tick where it changed (so tightening a source's groups takes
+        On every tick where it changed (so tightening a source's access takes
         effect within one tick, not at its next sync) and, via `force`, before
         any run writes a source's entries. The built-in `form` source is always
         unrestricted. An unreadable configuration leaves the table as it was:
@@ -201,7 +202,7 @@ class Scheduler:
         """
         if config is None and not force:
             return
-        wanted = {**(config.visibility() if config else {}), FORM_SOURCE_ID: ()}
+        wanted = {**(config.visibility() if config else {}), FORM_SOURCE_ID: SourceAccess()}
         if not force and wanted == self._applied_visibility:
             return
         try:

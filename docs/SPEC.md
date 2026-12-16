@@ -313,25 +313,26 @@ catalog -- the console asks it to, through a queue (FR-SCH-11).
 ### 6.12 Visibility by group — `FR-VIS`
 
 A caller is whoever the front door resolved a request to (FR-VIS-10). The catalog
-never authenticates anyone itself: it takes a `Caller` -- a set of group names --
-and applies the rule below. The service does not authenticate callers;
+never authenticates anyone itself: it takes a `Caller` -- a set of group names and
+roles -- and applies the rule below. The service does not authenticate callers;
 `resolve_caller` is the extension point (§11). Without a resolver, every caller
 is anonymous.
 
 | id | Requirement | Status |
 |---|---|---|
-| FR-VIS-01 | A source MAY carry `groups`, a list of group names. A source with no `groups`, or an empty list, is unrestricted: visible to every caller, including callers with no group information. | done |
+| FR-VIS-01 | A source MAY carry `groups`, a list of group names. A source with neither `groups` nor `roles` (FR-VIS-13) is unrestricted: visible to every caller, including callers with no group information. | done |
 | FR-VIS-02 | Each group MUST be a non-empty name of at most 128 characters with no comma and no control character, without duplicates. `groups` MUST be rejected under `defaults`. | done |
-| FR-VIS-03 | The scheduler MUST record each source's groups in `source_visibility` at the start of every run that touches the source, before writing any of its entries, and when a configuration change is applied. | done |
+| FR-VIS-03 | The scheduler MUST record each source's visibility -- its `groups` and its `roles` -- in `source_visibility` at the start of every run that touches the source, before writing any of its entries, and when a configuration change is applied. | done |
 | FR-VIS-04 | A source with no `source_visibility` row MUST be invisible to every caller. | done |
 | FR-VIS-05 | A source's row MUST survive the source's removal from the configuration while it still has live entries, and be deleted when none remain. | done |
-| FR-VIS-06 | Search and read use cases MUST take the caller's groups (empty when unknown). An entry is visible when its source is unrestricted or shares a group with the caller. | done |
+| FR-VIS-06 | Search and read use cases MUST take the caller's groups and roles (empty when unknown). An entry is visible when its source names roles and the caller holds one of them (FR-VIS-13), or when its source names no roles and is unrestricted or shares a group with the caller. | done |
 | FR-VIS-07 | The visibility test MUST be applied in the query, before ranking, limits and counts, so a restricted entry affects nothing a caller can observe. | done |
 | FR-VIS-08 | Reading an entry the caller cannot see MUST give the same answer as reading an id that does not exist. | done |
 | FR-VIS-09 | Stored text (§6.10) MUST follow its entry: a caller who cannot see the entry cannot read its text, and gets the same answer as for a missing entry. | done |
 | FR-VIS-10 | The MCP server MUST resolve who is asking through a function handed to it (`resolve_caller`). Without one, every caller MUST be anonymous: it sees only unrestricted sources. | done |
 | FR-VIS-11 | A resolver that raises MUST NOT fail the request: the caller is treated as anonymous (fail closed) and the failure is logged. | done |
 | FR-VIS-12 | The CLI, the scheduler and the admin console are operator tools and MUST see every source regardless of groups. | done |
+| FR-VIS-13 | A source MAY carry `roles`, a list of role names that follow FR-VIS-02's shape rules; `roles` MUST be rejected under `defaults`. When a source's `roles` is non-empty, the source is visible only to a caller holding at least one of them and its `groups` are ignored for access (roles gate it); when `roles` is empty, the group rule of FR-VIS-06 applies. | done |
 
 ### 6.13 Caller authentication and roles — `FR-AUTH`
 

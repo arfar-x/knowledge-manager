@@ -65,6 +65,9 @@ sources:
     # Who may see this source (and its kept text): callers in one of these
     # groups. Omit it, or leave it empty, for everyone. Per source only.
     # groups: [engineering]
+    # Naming roles gates the source: only callers holding one of these roles see
+    # it, and `groups` is then ignored for access. Per source only.
+    # roles: [finance-reader]
     projects:
       - path: platform/specs                 # a whole repo
         scopes: [{ dir: ".", type: spec }]

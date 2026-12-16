@@ -8,7 +8,7 @@ import pytest
 
 from kb.domain.entry import Entry, EntryType, Location
 from kb.domain.text import normalize
-from kb.domain.visibility import Caller
+from kb.domain.visibility import Caller, SourceAccess
 
 NOW = datetime(2026, 10, 25, 12, 0, tzinfo=timezone.utc)
 
@@ -30,7 +30,9 @@ def two_sources(store):
     for n in range(1, 4):
         store.upsert(entry("open", n, "billing"))
         store.upsert(entry("closed", n, "billing"))
-    store.apply_visibility({"open": (), "closed": ("eng", "ops")}, at=NOW)
+    store.apply_visibility(
+        {"open": SourceAccess(), "closed": SourceAccess(groups=["eng", "ops"])}, at=NOW
+    )
     return store
 
 
@@ -67,15 +69,39 @@ def test_a_source_without_a_row_is_invisible(store):
 
 def test_a_removed_sources_row_waits_for_its_entries_to_go(two_sources):
     # Covers: FR-VIS-05
-    two_sources.apply_visibility({"open": ()}, at=NOW + timedelta(minutes=1))
-    assert two_sources.source_groups() == {"open": (), "closed": ("eng", "ops")}
+    two_sources.apply_visibility({"open": SourceAccess()}, at=NOW + timedelta(minutes=1))
+    assert two_sources.source_access() == {
+        "open": SourceAccess(),
+        "closed": SourceAccess(groups=["eng", "ops"]),
+    }
     two_sources.mark_missing(two_sources.ids_for_source("closed"), at=NOW)
-    two_sources.apply_visibility({"open": ()}, at=NOW + timedelta(minutes=2))
-    assert two_sources.source_groups() == {"open": ()}
+    two_sources.apply_visibility({"open": SourceAccess()}, at=NOW + timedelta(minutes=2))
+    assert two_sources.source_access() == {"open": SourceAccess()}
 
 
 def test_changed_groups_take_effect_at_once(two_sources):
     # Covers: FR-VIS-03
-    two_sources.apply_visibility({"open": (), "closed": ("legal",)}, at=NOW)
+    two_sources.apply_visibility({"open": SourceAccess(), "closed": SourceAccess(groups=["legal"])}, at=NOW)
     assert len(found(two_sources, Caller.in_groups(["eng"]))) == 3
     assert len(found(two_sources, Caller.in_groups(["legal"]))) == 6
+
+
+def test_roles_gate_a_source_in_the_sql(two_sources):
+    # Covers: FR-VIS-13
+    two_sources.apply_visibility(
+        {
+            "open": SourceAccess(),
+            "closed": SourceAccess(groups=["eng", "ops"], roles=["finance"]),
+        },
+        at=NOW,
+    )
+    # A role holder sees it even though they share none of its groups...
+    assert len(found(two_sources, Caller(roles=["finance"]))) == 6
+    assert two_sources.get_visible("closed:1", Caller(roles=["finance"])).id == "closed:1"
+    # ...and a group member who lacks the role does not: roles gate it.
+    assert len(found(two_sources, Caller.in_groups(["eng"]))) == 3
+    assert two_sources.get_visible("closed:1", Caller.in_groups(["eng"])) is None
+    # Anonymous sees only the unrestricted source.
+    assert len(found(two_sources, Caller.anonymous())) == 3
+    # Operators bypass the gate (FR-VIS-12).
+    assert len(found(two_sources, Caller.operator_tool())) == 6

@@ -21,7 +21,7 @@ from typing import Any, Sequence
 from kb.config import MissingSetting, Settings
 from kb.domain.entry import EntryType
 from kb.domain.merge import Override
-from kb.domain.visibility import Caller
+from kb.domain.visibility import Caller, SourceAccess
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -457,7 +457,7 @@ def _sources_command(args: argparse.Namespace, container: Any) -> dict[str, Any]
             from kb.sources_config import FORM_SOURCE_ID
 
             container.store.apply_visibility(
-                {**config.visibility(), FORM_SOURCE_ID: ()}, at=container.clock.now()
+                {**config.visibility(), FORM_SOURCE_ID: SourceAccess()}, at=container.clock.now()
             )
         report = container.sync.execute(
             source,

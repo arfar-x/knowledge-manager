@@ -25,7 +25,7 @@ from kb.application.use_cases.get_entry import GetEntry
 from kb.application.use_cases.search_catalog import SearchCatalog
 from kb.config import Settings
 from kb.domain.entry import Entry, EntryType, Location
-from kb.domain.visibility import Caller
+from kb.domain.visibility import Caller, SourceAccess
 from tests.application.fakes import FakeClock, FakeEntryStore
 
 NOW = datetime(2026, 9, 24, 12, 0, tzinfo=timezone.utc)
@@ -58,7 +58,9 @@ def app_for(**options):
     store = FakeEntryStore()
     store.upsert(OPEN)
     store.upsert(CLOSED)
-    store.apply_visibility({"open": (), "closed": ("eng",)}, at=NOW)
+    store.apply_visibility(
+        {"open": SourceAccess(), "closed": SourceAccess(groups=["eng"])}, at=NOW
+    )
     return build_app(StubContainer(store), **options)
 
 

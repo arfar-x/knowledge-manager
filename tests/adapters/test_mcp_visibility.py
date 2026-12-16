@@ -9,7 +9,7 @@ from kb.adapters.inbound.mcp_server import build_app
 from kb.application.use_cases.get_entry import GetEntry
 from kb.application.use_cases.search_catalog import SearchCatalog
 from kb.domain.entry import Entry, EntryType, Location
-from kb.domain.visibility import Caller
+from kb.domain.visibility import Caller, SourceAccess
 from tests.application.fakes import FakeClock, FakeEntryStore
 
 NOW = datetime(2026, 9, 24, 12, 0, tzinfo=timezone.utc)
@@ -39,7 +39,9 @@ def app_for(**options):
     store = FakeEntryStore()
     store.upsert(OPEN)
     store.upsert(CLOSED)
-    store.apply_visibility({"open": (), "closed": ("eng",)}, at=NOW)
+    store.apply_visibility(
+        {"open": SourceAccess(), "closed": SourceAccess(groups=["eng"])}, at=NOW
+    )
     return build_app(StubContainer(store), **options)
 
 
@@ -76,3 +78,27 @@ def test_a_resolver_that_fails_leaves_the_caller_anonymous():
         raise RuntimeError("identity provider unreachable")
 
     assert seen(app_for(resolve_caller=broken)) == {"open:1"}
+
+
+def test_a_role_restricted_source_is_visible_only_to_a_role_holder():
+    # Covers: FR-VIS-13
+    store = FakeEntryStore()
+    store.upsert(OPEN)
+    store.upsert(CLOSED.model_copy(update={"id": "legal:1", "source_id": "legal"}))
+    store.apply_visibility(
+        {
+            "open": SourceAccess(),
+            "closed": SourceAccess(groups=["eng"]),
+            "legal": SourceAccess(roles=["legal"]),
+        },
+        at=NOW,
+    )
+
+    assert seen(build_app(StubContainer(store))) == {"open:1"}
+
+    holder = build_app(StubContainer(store), resolve_caller=lambda: Caller(roles=["legal"]))
+    assert seen(holder) == {"open:1", "legal:1"}
+
+    # A group is not a bypass of the role gate.
+    group_only = build_app(StubContainer(store), resolve_caller=lambda: Caller.in_groups(["legal"]))
+    assert seen(group_only) == {"open:1"}

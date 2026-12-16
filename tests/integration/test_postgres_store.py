@@ -14,7 +14,7 @@ import pytest
 from kb.domain.entry import Entry, EntryType, Location
 from kb.domain.merge import Override
 from kb.domain.text import normalize
-from kb.domain.visibility import Caller
+from kb.domain.visibility import Caller, SourceAccess
 
 ANYONE = Caller.operator_tool()
 
@@ -65,7 +65,9 @@ GLOSSARY = Entry(
 def catalog(store):
     for entry in (REFUNDS, ONBOARDING, GLOSSARY):
         store.upsert(entry)
-    store.apply_visibility({"confluence-eng": (), "gitlab-platform": ()}, at=NOW)
+    store.apply_visibility(
+        {"confluence-eng": SourceAccess(), "gitlab-platform": SourceAccess()}, at=NOW
+    )
     return store
 
 
