@@ -1,15 +1,15 @@
-"""The spec is executable: this test is what makes it so.
+"""The specs are executable: this test is what makes them so.
 
-`docs/SPEC.md` defines every requirement with a stable id and a
-status. A test claims one with a `Covers: FR-ENT-02, FR-REC-05` line. This test
+The `specs/<capability>/spec.md` files define every requirement with a stable
+id and a status. A test claims one with a `Covers: FR-ENT-02, FR-REC-05` line. This test
 fails when:
 
 - a requirement marked *done* has no test claiming it -- "implemented" without
   evidence is a claim, not a fact; or
-- a test claims an id the spec does not define -- usually a requirement that was
+- a test claims an id no spec defines -- usually a requirement that was
   renamed or dropped while the test kept its old label.
 
-Both failures are the same underlying problem: the spec and the code disagreeing
+Both failures are the same underlying problem: the specs and the code disagreeing
 about what was built. Catching it here makes that a build failure rather than
 something a reader notices six months later.
 """
@@ -20,7 +20,7 @@ import re
 from pathlib import Path
 
 KB_ROOT = Path(__file__).resolve().parent.parent
-SPEC = KB_ROOT / "docs" / "SPEC.md"
+SPECS_DIR = KB_ROOT / "specs"
 TESTS = Path(__file__).resolve().parent
 
 #: A requirement row: `| FR-ENT-01 | The entry MUST ... | done |`
@@ -33,8 +33,11 @@ CLAIM = re.compile(r"Covers:\s*([A-Z][A-Z-]*-\d{2}(?:\s*,\s*[A-Z][A-Z-]*-\d{2})*
 
 
 def spec_requirements() -> dict[str, str]:
-    text = SPEC.read_text(encoding="utf-8")
-    return {match.group(1): match.group(2) for match in REQUIREMENT_ROW.finditer(text)}
+    requirements: dict[str, str] = {}
+    for spec in sorted(SPECS_DIR.glob("*/spec.md")):
+        for match in REQUIREMENT_ROW.finditer(spec.read_text(encoding="utf-8")):
+            requirements[match.group(1)] = match.group(2)
+    return requirements
 
 
 def claims() -> dict[str, set[str]]:
@@ -59,7 +62,7 @@ def test_every_implemented_requirement_has_a_test_claiming_it():
     implemented = {rid for rid, status in spec_requirements().items() if status == "done"}
     unclaimed = sorted(implemented - set(claims()))
     assert not unclaimed, (
-        "marked done in docs/SPEC.md but no test claims them: "
+        "marked done in specs/ but no test claims them: "
         + ", ".join(unclaimed)
     )
 

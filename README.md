@@ -48,9 +48,10 @@ flowchart LR
 Every freshness mechanism funnels through one path, so there is a single definition
 of what an entry is.
 
-📜 The specification is [`docs/SPEC.md`](docs/SPEC.md) and it governs this repository:
-every requirement has an id, every implemented one has a test claiming it, and the
-suite fails if that stops being true.
+📜 The specifications are under [`specs/`](specs/) — one directory per
+capability — and the [constitution](.specify/memory/constitution.md) governs
+this repository: every requirement has an id, every implemented one has a test
+claiming it, and the suite fails if that stops being true.
 
 ---
 
@@ -82,9 +83,11 @@ docker compose --profile cli run --rm kb-cli status
 [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).
 
 > [!WARNING]
-> **There is no authentication on the MCP endpoint.** It is published on
-> loopback only, and every caller is anonymous: it sees only sources with no
-> `groups:`. Do not widen `MCP_BIND` without something in front of it.
+> **Authentication on the MCP endpoint is opt-in.** With no OIDC configuration
+> it is published on loopback only, and every caller is anonymous: it sees only
+> sources with no `groups:`. With it, every request needs a valid provider
+> token ([`specs/005-auth-visibility/`](specs/005-auth-visibility/)). Do not
+> widen `MCP_BIND` without something in front of it, either way.
 
 ---
 
@@ -134,7 +137,8 @@ src/kb/
     inbound/       🚪 cli, mcp_server, scheduler, webhook, admin/ (the console's API)
   resources/       📄 the sources.yaml template
 frontend/          🖥️ the admin console's web app (built into its own image only)
-docs/              📚 SPEC.md, OPERATOR_GUIDE.md, CONFIGURATION.md
+specs/             📜 the requirements, one directory per capability; source of truth
+docs/              📚 OPERATOR_GUIDE.md, CONFIGURATION.md
 tests/  e2e/       ✅ unit + integration tests; the end-to-end run
 compose.yaml  compose.test.yaml  Dockerfile  .env.example
 ```
@@ -160,7 +164,7 @@ One Dockerfile, two targets, one environment resolved from `uv.lock`:
 
 <div align="center">
 
-📜 [Spec](docs/SPEC.md) · 📖 [Operator guide](docs/OPERATOR_GUIDE.md) · ⚙️ [Configuration](docs/CONFIGURATION.md) · 🎭 [End-to-end](e2e/README.md) · 🤝 [Agent conventions](AGENTS.md)
+📜 [Specs](specs/) · 📖 [Operator guide](docs/OPERATOR_GUIDE.md) · ⚙️ [Configuration](docs/CONFIGURATION.md) · 🎭 [End-to-end](e2e/README.md) · 🤝 [Agent conventions](AGENTS.md)
 
 <sub>Built so the catalog finds it, and the source remains the truth. 🧭</sub>
 

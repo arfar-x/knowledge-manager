@@ -210,7 +210,7 @@ def test_the_checkout_runs_on_its_own():
         "pyproject.toml",
         "uv.lock",
         ".env.example",
-        "docs/SPEC.md",
+        ".specify/memory/constitution.md",
         "docs/OPERATOR_GUIDE.md",
         "README.md",
         "AGENTS.md",

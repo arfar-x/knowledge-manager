@@ -71,7 +71,7 @@ See [`OPERATOR_GUIDE.md`](OPERATOR_GUIDE.md#the-admin-console). Set the first tw
 | `ADMIN_DB_PASSWORD` | to run it | none | Password for `kb_admin`, the database role the console uses: it reads everything and writes only its own tables, never the catalog. Use letters and digits (it is put into a connection URL). |
 | `ADMIN_PORT` / `ADMIN_BIND` | no | `8324` / `127.0.0.1` | Where it is published. Widen the bind only behind a TLS proxy you control. |
 | `ADMIN_COOKIE_SECURE` | no | `false` | Set `true` behind TLS so the session cookie is never sent in the clear. |
-| `ADMIN_SESSION_HOURS` | no | `12` | How long a login lasts. |
+| `ADMIN_SESSION_HOURS` | no | `12` | How long a login lasts; at most 168 (one week). Not a security boundary on its own -- changing `ADMIN_TOKEN` ends every session at once. |
 | `ADMIN_FORWARDED_ALLOW_IPS` | no | empty | The address of a reverse proxy in front of the console (comma separated; `*` trusts everyone, do not). Only from these is `X-Forwarded-For` believed. Without it, behind a proxy, every visitor is the proxy: five wrong guesses from anyone lock the login for everyone. Also have the proxy pass `Host` unchanged -- the console compares it with the browser's `Origin` -- and set `ADMIN_COOKIE_SECURE=true`. |
 
 Console SSO (FR-AUTH-09), optional: sign in through the OIDC provider instead
@@ -103,7 +103,8 @@ Set by compose or the image, not by you:
 | `DATABASE_URL` | Built per service: `kb-mcp` connects as `kb_reader`, the console as `kb_admin`, everything else as the owner. Set it yourself only to run the CLI against the catalog from elsewhere. |
 | `MCP_HOST` | `0.0.0.0` in the container so the published port reaches it; default `127.0.0.1` outside. |
 | `WEBHOOK_HOST` | `0.0.0.0` in the container; the host side is bound to loopback. |
-| `SOURCES_FILE` | `/opt/kb/config/sources.yaml`: where compose mounts `config/sources.yaml`. Only sync and discovery load it; the MCP server never does, so a malformed source config cannot break search. |
+| `SOURCES_FILE` | Set by every sync service and the console to `/opt/kb/config/sources.yaml`, where compose mounts `config/sources.yaml`. The code's own default (`/opt/config/sources.yaml`) is only used when running outside compose. Only sync and discovery load it; the MCP server never does, so a malformed source config cannot break search. |
+| `ADMIN_STATIC_DIR` | The admin image sets it to `/opt/kb/web`, where its build step puts the console's web app. |
 
 Two query-path settings are not configurable through `.env`:
 `SEARCH_DEFAULT_LIMIT` (hits returned when a caller doesn't say, `8`) and

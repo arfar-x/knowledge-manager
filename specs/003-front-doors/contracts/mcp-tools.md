@@ -1,0 +1,65 @@
+# Contract: The MCP Tools
+
+The agent's door. One listener: `MCP_HOST`:`MCP_PORT` (default 8322), path
+`/mcp`, streamable HTTP. The server exposes exactly two tools, both
+read-only (FR-MCP-01).
+
+## Authentication and caller resolution
+
+- Without OIDC configuration the endpoint carries no authentication and is
+  published on loopback by default (capability 008); every caller is
+  anonymous and sees only unrestricted sources (FR-VIS-10, capability 005).
+- With it, every request carries a bearer token the server verifies
+  (capability 005, FR-AUTH). Who is asking is decided by a replaceable
+  function handed to the server (`resolve_caller`) from the verified token —
+  never by anything else in a request (FR-MCP-04). The server accepts no
+  per-user variables or credentials beyond the token.
+
+## `kb_search`
+
+Finds which documents answer a question.
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `queries` | list of strings | yes | The question as the user phrased it. |
+| `catalog_queries` | list of strings | yes | The same question rewritten in the catalog's language(s), named in the tool's description. Both lists are searched and fused. A call whose `catalog_queries` has no non-blank phrase returns a structured `bad_argument` error that says what to pass, not a search (FR-MCP-05). |
+| `types` | list of strings | no | Restrict to these entry types. |
+| `tags` | list of strings | no | Restrict to these tags. |
+| `limit` | integer | no | Maximum hits. |
+
+Returns hits with the entry, its score, whether it is stale, and its fetch
+hint — plus the normalized queries actually searched.
+
+## `kb_get`
+
+Reads one entry in full, by id.
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `id` | string | yes | The entry id. |
+| `offset` | integer | no | Where to start reading a kept document's text. |
+
+Triggers a lazy refresh when the entry is stale (FR-REC-10); for a source
+that keeps text, returns one page of the document's text with the page's
+offset, total length, truncated flag, original size and next offset
+(FR-CNT-08, capability 001).
+
+## Error shape (FR-MCP-03)
+
+A tool returns a **structured error rather than raising** when the catalog
+is unreachable or an argument is invalid — `{"error": {"type": ...,
+"message": ...}}` — so an agent can tell its user the catalog is
+unavailable and carry on, instead of an exception failing the whole turn
+over a search that was only meant to add context.
+
+## Descriptions (FR-MCP-02, FR-CNT-13)
+
+Each tool's schema describes its arguments well enough for a model to call
+it correctly without reading the specification. The framework takes only a
+docstring's summary line as a tool's description, so everything a model
+needs in order to call a tool correctly is passed explicitly as the
+description; per-argument help comes from the docstring's `Args:` section.
+`kb_get`'s description tells an agent to answer from `content` when present,
+to say when it is truncated and point to the location for the rest, and
+otherwise to follow the fetch hint or location. A test asserts both
+properties, because this is silent when it regresses.

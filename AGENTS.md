@@ -3,9 +3,11 @@
 A knowledge catalog served over MCP: what knowledge exists in an organization and
 where it lives. [`README.md`](README.md) covers running it.
 
-**[`docs/SPEC.md`](docs/SPEC.md) is the source of truth for behavior.** Read it
-before changing anything. It is not background reading: requirements carry ids,
-tests claim them, and the suite fails when the two disagree.
+**The specs under [`specs/`](specs/) are the source of truth for behavior**, and
+[`.specify/memory/constitution.md`](.specify/memory/constitution.md) governs how
+they change. Read the relevant capability's `spec.md` before changing anything.
+It is not background reading: requirements carry ids, tests claim them, and the
+suite fails when the two disagree.
 
 This repository is self-contained. Nothing in it names, assumes or depends on
 whatever deploys it, and `tests/test_deployment.py` fails if a parent project's
@@ -34,20 +36,22 @@ specific model server or deployment.
 
 ## Spec-first workflow
 
-Behavior changes in the spec first, then in code:
+Behavior changes in the specs first, then in code — the full change flow, and
+what each change class may skip, is in the
+[constitution](.specify/memory/constitution.md):
 
-1. Add or amend the requirement row in the spec (`FR-…` / `NFR-…`), status
-   `planned`.
+1. Add or amend the requirement row in the capability's spec under `specs/`
+   (`FR-…` / `NFR-…`), status `planned`.
 2. Write the test, with a `# Covers: FR-ENT-02, FR-REC-05` line naming the
    requirement(s) it proves.
 3. Implement it.
 4. Flip the status to `done` in the same change.
 
 Skipping any step fails `tests/test_spec_coverage.py`: a `done` requirement with
-no test, a test claiming an id the spec doesn't define, or a `planned`
-requirement that quietly has tests are all build failures. Ideas that are not
-yet requirements are not kept in the spec; they live in the (gitignored) `.todo`
-file until someone decides to build them.
+no test, a test claiming an id no spec defines, or a `planned` requirement that
+quietly has tests are all build failures. Ideas that are not yet requirements
+are not kept in the specs; they live in the (gitignored) `.todo` file until
+someone decides to build them.
 
 ## Setup, run, test
 
@@ -104,7 +108,8 @@ default image must stay free of the console's extra.
 Everything is in this one package; there are no nested `AGENTS.md` files.
 
 - [`README.md`](README.md) -- running it, the layout, the images.
-- [`docs/SPEC.md`](docs/SPEC.md) -- requirements; the source of truth.
+- [`specs/`](specs/) -- the requirements, one directory per capability; the source of truth.
+- [`.specify/memory/constitution.md`](.specify/memory/constitution.md) -- the principles and the change flow.
 - [`docs/OPERATOR_GUIDE.md`](docs/OPERATOR_GUIDE.md) -- credentials, choosing sources, freshness, the console, troubleshooting.
 - [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) -- every variable and which service sees it.
 - [`e2e/README.md`](e2e/README.md) -- what the end-to-end run covers.

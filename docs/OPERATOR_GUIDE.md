@@ -5,8 +5,9 @@ lives**, served to AI clients over MCP. It holds pointers and multilingual
 summaries, never document bodies: a client finds the right document here, then
 reads it live from its source with the asking user's own credentials.
 
-This is the operator's guide. The design and its requirements are
-[`SPEC.md`](SPEC.md); the code's own internals are [`../README.md`](../README.md).
+This is the operator's guide. The design and its requirements are the specs
+under [`../specs/`](../specs/); the code's own internals are
+[`../README.md`](../README.md).
 
 ## What runs
 
