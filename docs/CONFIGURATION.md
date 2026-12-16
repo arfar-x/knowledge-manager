@@ -21,7 +21,7 @@ The services are in [`compose.yaml`](../compose.yaml).
 | Service | Gets | Why |
 |---|---|---|
 | `kb-init` (one-shot) | The owner DSN, `READER_PASSWORD`, `ADMIN_DB_PASSWORD` -- an explicit list | It creates the roles and the schema, so it needs the owner and the passwords it hands out |
-| `kb-mcp` (query path) | `DATABASE_URL` (as `kb_reader`), `MCP_HOST`, `MCP_PORT`, `SUMMARY_LANGUAGES` -- nothing else, no env file | It must not be able to see the owner credential or any source credential (NFR-CFG-03) |
+| `kb-mcp` (query path) | `DATABASE_URL` (as `kb_reader`), `MCP_HOST`, `MCP_PORT`, `SUMMARY_LANGUAGES`, the `OIDC_*` values -- nothing else, no env file | It must not be able to see the owner credential or any source credential (NFR-CFG-03) |
 | `kb-scheduler`, `kb-cli`, `kb-webhook` | All of `.env`, plus the owner DSN | They sync, so they hold the source credentials and the writable role |
 | `kb-admin` (opt-in) | The `ADMIN_*` values, the summarizer endpoint and `TIMEZONE`/`SUMMARY_LANGUAGES`, and a DSN as `kb_admin` -- an explicit list, no env file | A web-facing process must never see a source credential (FR-ADM-15) |
 | `kb-db` | The three `POSTGRES_*` values, as Postgres's own `POSTGRES_*` | |
@@ -45,9 +45,19 @@ All live in `.env` unless a row says otherwise.
 | `SUMMARY_LANGUAGES` | no | `en` | Comma-separated, e.g. `en,fa`. Every entry is catalogued in each, which is what lets a question in one language find a document written in another. The MCP server names these in `kb_search`'s description. |
 | `TIMEZONE` | no | `UTC` | IANA name (e.g. `UTC`). The nightly full scrape's `at: "03:00"` means 03:00 *here*; everything else compares instants and is unaffected. An unknown name fails at startup. |
 | `SOURCES_APPROVED` | no | `true` | The kill switch: `false` stops every source syncing without editing `sources.yaml`. Overrides the file's own `approved:`, and every command reports which one it used. |
-| `MCP_BIND` / `MCP_PORT` | no | `127.0.0.1` / `8322` | Where the MCP server is published on the host (read by `compose.yaml`). **There is no authentication**, so keep it on loopback unless something in front of it authenticates. |
+| `MCP_BIND` / `MCP_PORT` | no | `127.0.0.1` / `8322` | Where the MCP server is published on the host (read by `compose.yaml`). Without the `OIDC_*` values below there is **no authentication**, so keep it on loopback unless something in front of it authenticates. |
 | `WEBHOOK_SECRET` | for the webhook | none | Without it the receiver refuses to start. Set the same value in GitLab's webhook settings. |
 | `WEBHOOK_PORT` | no | `8323` | Host port, bound to `127.0.0.1` only. |
+
+### Caller authentication (optional)
+
+See [`OPERATOR_GUIDE.md`](OPERATOR_GUIDE.md) for the provider-side setup. All three go to `kb-mcp` and nowhere else; none is a secret.
+
+| Variable | Required | Default | Notes |
+|---|---|---|---|
+| `OIDC_ISSUER` | to require logins | none | The provider's issuer URL, exactly as tokens carry it. With `OIDC_AUDIENCE` it turns authentication on: every MCP request needs a valid bearer token, and a caller's token groups drive which sources it sees (FR-AUTH). At startup the server reads the provider's discovery document; an issuer it cannot reach fails startup, naming this variable. |
+| `OIDC_AUDIENCE` | to require logins | none | The expected `aud` claim -- the resource identifier registered in the provider. A token issued for any other audience is refused. |
+| `OIDC_PUBLIC_URL` | no | none | This server's public base URL. With it the server advertises protected-resource metadata (RFC 9728) so OAuth-capable clients discover the provider and run the login flow themselves; without it, clients that send a fixed token still work. Meaningless without the two above. |
 
 ### Admin console (optional)
 

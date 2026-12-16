@@ -72,6 +72,16 @@ class Settings(BaseModel):
     #: scheduled time of day: `at: "03:00"` means 03:00 here, not 03:00 UTC.
     #: Everything else compares instants and is unaffected.
     timezone: str = "UTC"
+    #: Caller authentication (FR-AUTH): an OIDC provider, known only through
+    #: these. Auth turns on when the issuer and the audience are both set --
+    #: a half-configured pair is logged and ignored, never half-enforced.
+    oidc_issuer: str | None = None
+    oidc_audience: str | None = None
+    #: This server's own public URL. Optional: with it the server advertises
+    #: protected-resource metadata (RFC 9728) so OAuth-capable clients can
+    #: discover the issuer; without it fixed-token clients still work.
+    oidc_public_url: str | None = None
+
     @field_validator("summarizer_url")
     @classmethod
     def _openai_compatible_base(cls, value: str | None) -> str | None:
@@ -141,6 +151,9 @@ class Settings(BaseModel):
             ("summarizer_api_key", "OPENAI_API_KEY"),
             ("summary_languages", "SUMMARY_LANGUAGES"),
             ("timezone", "TIMEZONE"),
+            ("oidc_issuer", "OIDC_ISSUER"),
+            ("oidc_audience", "OIDC_AUDIENCE"),
+            ("oidc_public_url", "OIDC_PUBLIC_URL"),
         ):
             raw = source.get(variable)
             if raw not in (None, ""):
@@ -162,6 +175,10 @@ class Settings(BaseModel):
     @property
     def summarizer_configured(self) -> bool:
         return bool(self.summarizer_url and self.summarizer_model)
+
+    @property
+    def oidc_configured(self) -> bool:
+        return bool(self.oidc_issuer and self.oidc_audience)
 
 
 class ProvisionSettings(BaseModel):

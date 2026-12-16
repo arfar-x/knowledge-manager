@@ -90,6 +90,9 @@ services:
       MCP_HOST: 0.0.0.0
       MCP_PORT: "8322"
       SUMMARY_LANGUAGES: ${SUMMARY_LANGUAGES:-en}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+      OIDC_PUBLIC_URL: ${OIDC_PUBLIC_URL:-}
     ports:
       - "${MCP_BIND:-127.0.0.1}:${MCP_PORT:-8322}:8322"
     healthcheck:

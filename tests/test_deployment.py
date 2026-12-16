@@ -190,6 +190,9 @@ def test_the_query_path_gets_a_short_explicit_list_and_no_env_file(services):
         "MCP_HOST",
         "MCP_PORT",
         "SUMMARY_LANGUAGES",
+        "OIDC_ISSUER",
+        "OIDC_AUDIENCE",
+        "OIDC_PUBLIC_URL",
     }
 
 

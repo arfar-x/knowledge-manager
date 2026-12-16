@@ -228,7 +228,7 @@ they parse input, call a use case, and serialize the result.
 | FR-MCP-01 | The MCP server MUST expose exactly two tools, `kb_search` and `kb_get`, both read-only. | done |
 | FR-MCP-02 | Each tool's schema MUST describe its arguments well enough for a model to call it correctly without reading the spec, and `kb_search` MUST accept several query strings in one call. | done |
 | FR-MCP-03 | A tool MUST return a structured error rather than raising when the catalog is unreachable, so an agent can say so and carry on instead of failing the turn. | done |
-| FR-MCP-04 | The server MUST NOT accept credentials or per-user variables: the catalog is shared, and there is nothing user-specific for a caller to supply. Who is asking is decided by a replaceable function handed to the server (FR-VIS-10), not by anything in a request this server reads itself. | done |
+| FR-MCP-04 | The server MUST NOT accept per-user variables or credentials beyond the bearer token FR-AUTH verifies: the catalog is shared, and there is nothing user-specific for a caller to supply. Who is asking is decided by a replaceable function handed to the server (FR-VIS-10) from the verified token, not by anything else in a request this server reads itself. | done |
 | FR-MCP-05 | `kb_search` MUST require `catalog_queries`: the same question rewritten in the catalog's language(s) (`SUMMARY_LANGUAGES`), named in the tool's description. Both `queries` and `catalog_queries` are searched and fused. A call whose `catalog_queries` has no non-blank phrase MUST return a structured `bad_argument` error that says what to pass, not search. A schema-required argument is what makes a model translate a question out of the user's language; prose in a description does not. | done |
 
 ### 6.8 Sources — `FR-SRC`
@@ -332,6 +332,29 @@ is anonymous.
 | FR-VIS-10 | The MCP server MUST resolve who is asking through a function handed to it (`resolve_caller`). Without one, every caller MUST be anonymous: it sees only unrestricted sources. | done |
 | FR-VIS-11 | A resolver that raises MUST NOT fail the request: the caller is treated as anonymous (fail closed) and the failure is logged. | done |
 | FR-VIS-12 | The CLI, the scheduler and the admin console are operator tools and MUST see every source regardless of groups. | done |
+
+### 6.13 Caller authentication and roles — `FR-AUTH`
+
+When the OIDC provider is configured (`OIDC_ISSUER` and `OIDC_AUDIENCE`), the MCP
+front door verifies each caller's bearer token against that provider and resolves
+the verified token into a `Caller`: its groups, its roles, and -- for the fixed
+role `admin` -- operator status under FR-VIS-12's rule. The service knows the
+provider only through its issuer URL; no product is named here. Without the
+configuration the server behaves exactly as FR-VIS-10 describes. It still never
+issues tokens, never runs a login page, and accepts no per-user query variables
+beyond the token itself.
+
+| id | Requirement | Status |
+|---|---|---|
+| FR-AUTH-01 | With `OIDC_ISSUER` and `OIDC_AUDIENCE` both set, the MCP server MUST require a valid bearer token on every request; with either absent, the server MUST behave exactly as FR-VIS-10 describes. | done |
+| FR-AUTH-02 | A token MUST be verified locally: signature against the issuer's JWKS -- cached, refreshed on an unknown key id and on an interval -- with issuer equality, audience membership and expiry checked. No per-request network call MAY happen except a cache miss. | done |
+| FR-AUTH-03 | A missing, invalid or expired token MUST be refused with an authentication error: no tool MUST run and the request MUST NOT be treated as anonymous. | done |
+| FR-AUTH-04 | A verified token's groups MUST become the caller's groups exactly as the token emits them, without normalization; a token without a groups claim carries no groups. The visibility rule (FR-VIS-06, FR-VIS-07) applies unchanged. | done |
+| FR-AUTH-05 | The caller's roles MUST be the token's `roles` claim, exactly as emitted; the operator guide documents how a deployment maps its provider's roles there. A caller holding the role `admin` MUST become an operator under FR-VIS-12's rule. | done |
+| FR-AUTH-06 | A failure mapping a verified token to a caller MUST NOT fail the request: the caller is treated as anonymous (FR-VIS-11) and the failure is logged. | done |
+| FR-AUTH-07 | No response, log line or error message MUST carry the value of a bearer token; a verification failure MUST be reported by class -- expired, bad signature, wrong issuer or audience -- never by echoing the token. | done |
+| FR-AUTH-08 | With the server's public URL configured alongside the issuer, the server MUST advertise resource metadata (RFC 9728) so OAuth-capable clients can discover the authorization server; without it, token verification and refusal MUST still work for clients that send a fixed token. | done |
+| FR-AUTH-09 | The admin console MUST offer login through the provider, and only callers holding the `admin` role MUST reach it; the shared admin token MUST stop working when SSO login is live. | planned |
 
 ## 7. Non-functional requirements
 
@@ -447,8 +470,10 @@ sources:
 ### 8.4 The MCP endpoint
 
 One listener: `MCP_HOST`:`MCP_PORT` (8322), path `/mcp`, streamable HTTP.
-It carries no authentication, so it is published on loopback by default
-(NFR-DEP-02); the caller is whatever `resolve_caller` says (FR-VIS-10).
+Without OIDC configuration it carries no authentication and is published on
+loopback by default (NFR-DEP-02); with it, every request carries a bearer
+token the server verifies (FR-AUTH). The caller is whatever `resolve_caller`
+says (FR-VIS-10) -- by default, the verified token's claims.
 
 ## 9. Freshness mechanisms
 
@@ -488,8 +513,10 @@ on every tick.
 
 ## 11. Out of scope
 
-Authentication and authorization of callers: the service does not authenticate
-callers; `resolve_caller` is the extension point (FR-VIS-10). Embeddings; per-entry
+Per-action authorization below the `admin` role: caller authentication itself
+is in scope -- token verification against a configured OIDC provider (§6.13,
+FR-AUTH) -- but no permission check beyond it, and no identity store of KB's
+own. `resolve_caller` remains the extension point (FR-VIS-10). Embeddings; per-entry
 or per-user enforcement (per-source group visibility is in scope, §6.12; per-team
 enforcement below the source is not); per-user access to stored content (C6 is
 all or nothing per source, narrowed to the source's groups); chunk-level indexing

@@ -31,13 +31,61 @@ deployment that is `docker compose run --rm kb-cli <command>`.
 
 ## Reaching the catalog
 
-The MCP endpoint is `http://127.0.0.1:8322/mcp` (streamable HTTP). **It has no
-authentication**, so it is published on loopback only, and every caller is
-anonymous: it sees the sources with no `groups:` and nothing else. Before you
-widen `MCP_BIND`, decide what is left unrestricted -- `groups:` in
-`config/sources.yaml` is the only switch there is, and a source with kept text
-(`store_raw_content`) hands over that text too -- and put something that
-authenticates (and terminates TLS) in front of the port.
+The MCP endpoint is `http://127.0.0.1:8322/mcp` (streamable HTTP). Out of the
+box **it has no authentication**: it is published on loopback only, and every
+caller is anonymous -- it sees the sources with no `groups:` and nothing else.
+Two ways to put something in front of it: require logins through an OIDC
+provider (next section), or put an authenticating proxy on the port. Either
+way, before you widen `MCP_BIND` decide what is left unrestricted -- `groups:`
+in `config/sources.yaml` is the only switch there is, and a source with kept
+text (`store_raw_content`) hands over that text too.
+
+## Requiring logins (optional)
+
+To make agents act as named people, point the server at an OIDC provider --
+anything that publishes an OpenID Connect discovery document. Set two values in
+`.env` and restart `kb-mcp`:
+
+```bash
+OIDC_ISSUER=https://sso.example.com/realms/example
+OIDC_AUDIENCE=kb
+```
+
+Every MCP request then needs a valid bearer token, and the token's claims
+decide who the caller is:
+
+- **The `groups` claim** says which sources the caller sees. The names must be
+  the same names `config/sources.yaml` uses (step 6 below). Providers usually
+  let you choose whether the claim carries plain group names or full group
+  paths -- pick one convention, and check a real token against a restricted
+  source before trusting it.
+- **The `roles` claim** rides on the caller; the role `admin` makes it an
+  operator: it sees every source, restricted or not. Map your provider's admin
+  role into that claim. **An admin token is as powerful as the shared console
+  token it replaces** -- guard it like one.
+
+Three things on the provider side, each of which fails loudly but confusingly
+when missed:
+
+1. **A client for the catalog**, whose resource identifier is the audience you
+   set above.
+2. **An audience mapper**, so tokens carry `aud`. Many providers emit no `aud`
+   by default; without one, every token is refused.
+3. **A `roles` claim.** A token carrying no role information raises nothing --
+   it simply has no roles, and no `admin`.
+
+`OIDC_ISSUER` must match the token's `iss` exactly, trailing slash included.
+Access tokens are short-lived by default: clients that send a fixed
+`Authorization: Bearer` header (most agent CLIs today) need a fresh token when
+one expires -- use the provider's device flow or account console, or a client
+configured with a longer lifetime. Clients that speak OAuth themselves need one
+more value, `OIDC_PUBLIC_URL` (this server's public base URL): the server then
+advertises where to log in (RFC 9728), the client runs the flow itself -- a
+public client with PKCE, no secret to store -- and refreshes on its own.
+
+**Verify before you rely on it:** fetch a token as a user who should see a
+restricted source, call `kb_search` with it, and confirm the source appears;
+then fetch one as a user holding `admin` and confirm every source appears.
 
 ## Getting it filling
 
@@ -194,11 +242,12 @@ sources:
     groups: [engineering]      # no groups, or [], = everyone
 ```
 
-Who is "in a group" is decided by whatever resolves a request to a caller
-(`resolve_caller`, spec FR-VIS-10). The MCP server has no resolver, so only
-sources without `groups:` are reachable over MCP. The rules to know:
+Who is "in a group" is decided at the front door: with `OIDC_ISSUER` and
+`OIDC_AUDIENCE` set, from the token's `groups` claim (above); without them,
+every caller is anonymous. So out of the box only sources without `groups:`
+are reachable over MCP. The rules to know:
 
-- A caller with no group information -- over MCP, every caller -- sees only
+- A caller with no group information -- anonymous callers today -- sees only
   sources without `groups:`.
   Restricted entries do not appear in search, counts or limits, and reading one
   by id answers "not found", exactly like an id that does not exist.

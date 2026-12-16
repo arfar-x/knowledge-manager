@@ -21,6 +21,7 @@ from kb.config import Settings
 
 if TYPE_CHECKING:  # the adapter is imported lazily, see below
     from kb.adapters.outbound.postgres_store import PostgresEntryStore
+    from kb.domain.visibility import Caller
 
 
 class NullSummarizer:
@@ -122,6 +123,18 @@ def build_summarizer(settings: Settings):
         api_key=settings.summarizer_api_key,
         languages=settings.summary_languages,
     )
+
+
+def build_mcp_auth(settings: Settings) -> tuple[Any, Callable[[], "Caller"]]:
+    """The MCP front's authentication (FR-AUTH): provider + caller resolver.
+
+    `(None, anonymous)` when no OIDC provider is configured. The provider's
+    discovery round trip happens here, at startup, where a wrong OIDC_ISSUER
+    fails with the variable named rather than on the first request.
+    """
+    from kb.adapters.outbound.oidc import build_auth
+
+    return build_auth(settings)
 
 
 @dataclass(slots=True)

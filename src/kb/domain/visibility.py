@@ -39,6 +39,10 @@ class Caller(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     groups: frozenset[str] = frozenset()
+    #: Roles the request spoke with (FR-AUTH-05). Nothing checks them yet --
+    #: `admin` becomes `operator` where the caller is built, and per-action
+    #: permissions are the hook this field exists for.
+    roles: frozenset[str] = frozenset()
     operator: bool = False
 
     @classmethod

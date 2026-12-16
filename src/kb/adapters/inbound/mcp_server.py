@@ -6,12 +6,13 @@ error instead of raising: a client that gets `{"error": {...}}` can tell its use
 the catalog is unavailable and carry on, where an exception would fail the whole
 turn over a search that was only ever meant to add context.
 
-**Who is asking** is the one thing this module deliberately does not decide. A
-request is resolved to a `Caller` by the `resolve_caller` function handed to
+**Who is asking** is decided by the `resolve_caller` function handed to
 `build_app`; the default resolves everyone to "anonymous", which sees only the
-sources that name no group (spec §6.12). There is no authentication here yet, so
-the server binds to loopback unless told otherwise -- put it behind something
-that authenticates before exposing it.
+sources that name no group (spec §6.12). Handed an `auth` provider (FR-AUTH),
+the front door verifies each request's bearer token before any tool runs, and
+the resolver maps the verified claims to a caller. Without one there is no
+authentication, so the server binds to loopback unless told otherwise -- put it
+behind something that authenticates before exposing it.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from typing import Any, Callable
 
 import uvicorn
 from fastmcp import FastMCP
+from fastmcp.server.auth import AuthProvider
 
 from kb.container import Container
 from kb.domain.entry import EntryType
@@ -109,8 +111,9 @@ def build_app(
     languages: tuple[str, ...] = ("en",),
     *,
     resolve_caller: CallerResolver = Caller.anonymous,
+    auth: AuthProvider | None = None,
 ) -> FastMCP:
-    app = FastMCP(name="kb", instructions=INSTRUCTIONS)
+    app = FastMCP(name="kb", instructions=INSTRUCTIONS, auth=auth)
 
     def caller() -> Caller:
         try:
@@ -219,11 +222,14 @@ def main() -> None:  # pragma: no cover -- the container's entrypoint
     import asyncio
 
     from kb.config import Settings
-    from kb.container import build
+    from kb.container import build, build_mcp_auth
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = Settings.from_env()
-    app = build_app(build(settings), settings.summary_languages)
+    auth, resolve_caller = build_mcp_auth(settings)
+    app = build_app(
+        build(settings), settings.summary_languages, resolve_caller=resolve_caller, auth=auth
+    )
     logger.info("kb mcp server listening on %s:%s/mcp", settings.mcp_host, settings.mcp_port)
     asyncio.run(serve(app, settings.mcp_host, settings.mcp_port))
 
