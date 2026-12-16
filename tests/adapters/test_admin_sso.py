@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from joserfc.errors import InvalidClaimError
 from starlette.testclient import TestClient
 
 from kb.adapters.inbound.admin import AdminServices, build_app
@@ -78,7 +79,9 @@ def _services(tmp_path, sso=None) -> AdminServices:
     )
 
 
-def _stub_provider(monkeypatch, client, *, claims=None, exchanges=None) -> None:
+def _stub_provider(
+    monkeypatch, client, *, claims=None, exchanges=None, verify_error=None
+) -> None:
     """Replace the three points where authlib would talk to the network:
     discovery, the token exchange, the id_token check."""
 
@@ -91,6 +94,8 @@ def _stub_provider(monkeypatch, client, *, claims=None, exchanges=None) -> None:
         return {"access_token": "at", "id_token": "it", "token_type": "Bearer"}
 
     async def id_token(token, **kwargs):
+        if verify_error is not None:
+            raise verify_error
         return dict(claims if claims is not None else ADMIN_CLAIMS)
 
     monkeypatch.setattr(client, "load_server_metadata", discovery)
@@ -306,6 +311,48 @@ def test_malformed_provider_claims_are_refused(tmp_path, monkeypatch):
     resp = client.get(f"/auth/callback?code=abc&state={state}", follow_redirects=False)
     assert resp.status_code == 400
     assert COOKIE not in client.cookies
+
+
+def test_an_id_token_that_fails_verification_is_a_clean_refusal(tmp_path, monkeypatch):
+    # Covers: FR-AUTH-09
+    # The verification failures authlib's client lets through -- bad signature,
+    # wrong claim, expired -- are joserfc errors, not authlib's OAuthError.
+    # They must still land on the 400 page, not the 500 one: a token that does
+    # not verify is a refused sign-in, not a console fault.
+    client = _sso_client(tmp_path, monkeypatch, verify_error=InvalidClaimError("aud"))
+    state = _login(client)
+
+    resp = client.get(f"/auth/callback?code=abc&state={state}", follow_redirects=False)
+    assert resp.status_code == 400
+    assert "Sign-in failed" in resp.text
+    assert COOKIE not in client.cookies
+
+
+def test_the_callback_demands_the_issuer_and_its_own_audience(tmp_path, monkeypatch):
+    # Covers: FR-AUTH-09
+    # authlib checks the signature, the expiry and the nonce but never the
+    # audience; the console hands it both values so the check happens. A token
+    # issued for another client, or by another issuer, must not open this one.
+    settings = _sso_settings()
+    sso = build_sso(settings)
+    _stub_provider(monkeypatch, sso._client)
+    seen: list[dict] = []
+
+    async def id_token(token, **kwargs):
+        seen.append(kwargs)
+        return dict(ADMIN_CLAIMS)
+
+    monkeypatch.setattr(sso._client, "parse_id_token", id_token)
+    client = TestClient(build_app(settings=settings, services=_services(tmp_path, sso)))
+    state = _login(client)
+
+    resp = client.get(f"/auth/callback?code=abc&state={state}", follow_redirects=False)
+    assert resp.status_code == 302
+    assert seen, "the id_token check ran"
+    assert seen[0]["claims_options"] == {
+        "iss": {"values": [ISSUER]},
+        "aud": {"value": "kb-console"},
+    }
 
 
 # --- retirement -------------------------------------------------------------

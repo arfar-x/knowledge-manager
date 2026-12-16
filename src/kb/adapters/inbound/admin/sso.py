@@ -16,7 +16,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from authlib.integrations.starlette_client import OAuth
+from authlib.integrations.starlette_client import OAuth, OAuthError
+from joserfc.errors import JoseError
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
@@ -55,15 +56,31 @@ def build_sso(settings: AdminSettings) -> ConsoleSSO:
             "code_challenge_method": "S256",
         },
     )
-    return ConsoleSSO(client, redirect_uri_for(settings))
+    return ConsoleSSO(
+        client,
+        redirect_uri_for(settings),
+        issuer=settings.oidc_issuer or "",
+        client_id=settings.oidc_client_id or "",
+    )
 
 
 class ConsoleSSO:
     """The two routes the console owns in the flow: start and finish."""
 
-    def __init__(self, client: Any, redirect_uri: str) -> None:
+    def __init__(self, client: Any, redirect_uri: str, *, issuer: str, client_id: str) -> None:
         self._client = client
         self._redirect_uri = redirect_uri
+        # authlib verifies the signature, the expiry and the nonce, and checks
+        # the issuer from the discovery document -- but it never checks the
+        # audience, and OIDC requires the relying party to. Passing both values
+        # makes joserfc check them too: a token issued for another client, or
+        # by another issuer, then fails closed like any other verification
+        # failure. (authlib only defaults the issuer option when it is handed
+        # no options at all, so both travel together.)
+        self._claims_options = {
+            "iss": {"values": [issuer]},
+            "aud": {"value": client_id},
+        }
 
     async def start(self, request: Request) -> RedirectResponse:
         """Send the browser to the provider; the flow's state rides the session cookie."""
@@ -76,4 +93,16 @@ class ConsoleSSO:
         what the session cookie holds, the exchange fails, or the id_token
         does not verify (signature, issuer, audience, nonce, expiry).
         """
-        return await self._client.authorize_access_token(request)
+        try:
+            return await self._client.authorize_access_token(
+                request, claims_options=self._claims_options
+            )
+        except JoseError as exc:
+            # joserfc's verification errors are not authlib's OAuthError, so
+            # without this the callback's generic handler would answer a bad
+            # id_token with a 500. Reported by class, never by the token's
+            # value -- the same rule the MCP front follows (FR-AUTH-07).
+            raise OAuthError(
+                error="id_token_verification_failed",
+                description=f"{type(exc).__name__}: {exc}",
+            ) from exc

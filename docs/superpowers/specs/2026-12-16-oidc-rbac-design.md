@@ -391,6 +391,33 @@ this changes who logs in, not what the console may do.
   id_token check) and drives the real redirect, state and cookie logic; the
   crypto verification is authlib's contract, not this suite's to re-prove.
 
+### Live-verification follow-up (found the same evening, fixed with the flow)
+
+A scripted OIDC provider drove the real flow in a real browser (discovery over
+HTTP, PKCE exchange, JWKS signature checks). It found two defects the offline
+stubbing could not see, both fixed before the feature was called done:
+
+- **The audience was never checked.** authlib's `parse_id_token` verifies the
+  signature, the expiry and the nonce, and checks the issuer against the
+  discovery document -- but it has no audience check at all. The console now
+  passes `claims_options` (`iss` + `aud`) through `authorize_access_token`, so
+  joserfc enforces both; a token issued for another client fails closed like
+  any other verification failure. FR-AUTH-09's row grew the explicit clause
+  ("signature, issuer, audience, nonce and expiry"); two tests cover the
+  wiring (`test_the_callback_demands_the_issuer_and_its_own_audience`) and the
+  clean refusal.
+- **Verification failures surfaced as 500s.** joserfc's errors are not
+  authlib's `OAuthError`, so a bad signature, an expired token or a missing
+  nonce fell into the callback's generic handler: a 500 page and an ERROR
+  traceback for what is a refused sign-in. `ConsoleSSO.finish` now converts
+  `JoseError` to `OAuthError`, which lands on the 400 page with a warning-level
+  log naming the failure class. `joserfc` is declared in the `admin` extra and
+  the dev group, because `sso.py` imports it.
+
+The harness itself stays outside the repository; the "no authenticated e2e
+leg" decision above stands -- the offline suite is the committed gate, and the
+live run is how these two were caught.
+
 ## Rollout
 
 Auth is off by default: existing deployments are unaffected until the variables

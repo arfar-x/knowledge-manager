@@ -357,7 +357,7 @@ its own door: with its own client configured it runs a provider login there
 | FR-AUTH-06 | A failure mapping a verified token to a caller MUST NOT fail the request: the caller is treated as anonymous (FR-VIS-11) and the failure is logged. | done |
 | FR-AUTH-07 | No response, log line or error message MUST carry the value of a bearer token; a verification failure MUST be reported by class -- expired, bad signature, wrong issuer or audience -- never by echoing the token. | done |
 | FR-AUTH-08 | With the server's public URL configured alongside the issuer, the server MUST advertise resource metadata (RFC 9728) so OAuth-capable clients can discover the authorization server; without it, token verification and refusal MUST still work for clients that send a fixed token. | done |
-| FR-AUTH-09 | The admin console MUST offer login through the provider, and only callers holding the `admin` role MUST reach it; the shared admin token MUST stop working when SSO login is live. | done |
+| FR-AUTH-09 | The admin console MUST offer login through the provider, and only callers holding the `admin` role MUST reach it; the shared admin token MUST stop working when SSO login is live. The console's login MUST verify the id_token's signature, issuer, audience, nonce and expiry, and a token failing any of them MUST open nothing. | done |
 
 ## 7. Non-functional requirements
 

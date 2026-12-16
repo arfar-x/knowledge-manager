@@ -813,6 +813,7 @@ dependencies = [
 admin = [
     { name = "authlib" },
     { name = "itsdangerous" },
+    { name = "joserfc" },
     { name = "ruamel-yaml" },
 ]
 
@@ -820,6 +821,7 @@ admin = [
 dev = [
     { name = "httpx2" },
     { name = "itsdangerous" },
+    { name = "joserfc" },
     { name = "pytest" },
     { name = "ruamel-yaml" },
 ]
@@ -829,6 +831,7 @@ requires-dist = [
     { name = "authlib", marker = "extra == 'admin'", specifier = ">=1.6.11,<2" },
     { name = "fastmcp", specifier = ">=3.4,<4" },
     { name = "itsdangerous", marker = "extra == 'admin'", specifier = ">=2.1,<3" },
+    { name = "joserfc", marker = "extra == 'admin'", specifier = ">=1.6.8,<2" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
     { name = "pydantic", specifier = ">=2.7,<3" },
     { name = "pyyaml", specifier = ">=6.0,<7" },
@@ -844,6 +847,7 @@ provides-extras = ["admin"]
 dev = [
     { name = "httpx2", specifier = ">=2.17.0" },
     { name = "itsdangerous", specifier = ">=2.1,<3" },
+    { name = "joserfc", specifier = ">=1.6.8,<2" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "ruamel-yaml", specifier = ">=0.18,<1" },
 ]
