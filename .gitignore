@@ -1,23 +1,31 @@
-# Secrets and per-deployment state
+# Secrets and per-deployment state -- never committed.
+# .env holds the credentials; config/sources.yaml says which sources to catalog
+# and only names their credential variables (the values stay in .env).
 .env
 .env.*
 !.env.example
 config/sources.yaml
 
-# Local notes
+# Local scratch notes
 .todo
 
-# Python
+# Python: virtualenv, bytecode, build metadata, test cache
 .venv/
 __pycache__/
+*.py[cod]
 *.egg-info/
+build/
+dist/
 .pytest_cache/
 
-# Admin console web app
-frontend/node_modules/
-frontend/dist/
-e2e/node_modules/
+# Node: the admin console (frontend/) and the e2e runner
+node_modules/
+*.tsbuildinfo
 
-# Editors
+# Editors and OS junk
 *.swp
 *~
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
