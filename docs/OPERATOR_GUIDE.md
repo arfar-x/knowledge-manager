@@ -364,6 +364,33 @@ put a TLS-terminating proxy you control in front of it and set
 expose it plain. Rotating the token is changing it in `.env` and restarting `kb-admin`
 (every session ends).
 
+**Signing in through your provider instead (optional).** The console can trade
+the shared token for a provider login. Set three values in `.env` -- they turn
+it on together or not at all, and a half-set configuration refuses to start:
+
+```bash
+OIDC_ISSUER=https://sso.example.com/realms/example   # the same provider as above
+ADMIN_OIDC_CLIENT_ID=kb-console
+ADMIN_SESSION_SECRET=$(openssl rand -hex 24)
+ADMIN_PUBLIC_URL=https://kb.example.com
+```
+
+On the provider side:
+
+1. **A client for the console**, whose redirect URI is exactly
+   `ADMIN_PUBLIC_URL` + `/auth/callback`. The flow uses PKCE, so a public
+   client works; `ADMIN_OIDC_CLIENT_SECRET` is only for a confidential client.
+2. **A `roles` claim carrying `admin`** for the people who should get in -- the
+   same claim and role the MCP front uses above. Everyone else signs in
+   successfully and is then refused with a "not an admin" page.
+
+When it is live the shared token stops working -- pasting it or presenting it
+as a bearer opens nothing -- and the login page offers a single "Sign in with
+SSO" link. Sessions are signed with `ADMIN_SESSION_SECRET`: rotate it (and
+restart `kb-admin`) to sign everyone out, exactly as with the token. Behind
+anything but loopback also set `ADMIN_COOKIE_SECURE=true`. To go back to the
+token, remove the three variables and restart.
+
 | Screen | What it is for |
 |---|---|
 | Overview | Is the scheduler alive, is syncing on (and whether the file or `SOURCES_APPROVED` says so), the last day's runs, what is queued, and a dependency check |

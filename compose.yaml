@@ -176,8 +176,9 @@ services:
   #   docker compose --profile admin up -d --build kb-admin
   #
   # What keeps it safe to run:
-  #  - It opens only with ADMIN_TOKEN and refuses to start without one
-  #    (and without ADMIN_DB_PASSWORD it cannot reach the database).
+  #  - It opens only with ADMIN_TOKEN or a full SSO configuration and refuses
+  #    to start without either (and without ADMIN_DB_PASSWORD it cannot reach
+  #    the database).
   #  - Published on loopback by default; put a TLS-terminating proxy in front
   #    (and set ADMIN_COOKIE_SECURE) before binding it wider.
   #  - Its database role, kb_admin, reads everything and writes only its own
@@ -215,6 +216,15 @@ services:
       ADMIN_SESSION_HOURS: ${ADMIN_SESSION_HOURS:-12}
       # Behind a reverse proxy: its address, so the login lockout is per visitor.
       ADMIN_FORWARDED_ALLOW_IPS: ${ADMIN_FORWARDED_ALLOW_IPS:-}
+      # Console SSO (FR-AUTH-09): with the three ADMIN_ values set together the
+      # console signs in through the provider and ADMIN_TOKEN is retired. The
+      # provider is the one OIDC_ISSUER names for the MCP front; empty values
+      # leave the token door in place.
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      ADMIN_OIDC_CLIENT_ID: ${ADMIN_OIDC_CLIENT_ID:-}
+      ADMIN_OIDC_CLIENT_SECRET: ${ADMIN_OIDC_CLIENT_SECRET:-}
+      ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:-}
+      ADMIN_PUBLIC_URL: ${ADMIN_PUBLIC_URL:-}
       TIMEZONE: ${TIMEZONE:-UTC}
       SUMMARY_LANGUAGES: ${SUMMARY_LANGUAGES:-en}
       # The summarizer, for the on-demand summaries in the form editor. The model

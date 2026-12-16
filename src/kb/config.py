@@ -26,7 +26,7 @@ from collections.abc import Mapping
 from datetime import timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def process_environment() -> Mapping[str, str]:
@@ -250,9 +250,10 @@ class AdminSettings(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    #: The one shared secret that opens the console (FR-ADM-01). Long enough that
-    #: guessing it is not a plan; `openssl rand -hex 24` makes one.
-    token: str
+    #: The shared secret that opens the console when SSO is not configured
+    #: (FR-ADM-01). Long enough that guessing it is not a plan;
+    #: `openssl rand -hex 24` makes one. Retired when SSO is live (FR-AUTH-09).
+    token: str | None = None
     #: Loopback by default. The container needs 0.0.0.0 to be reachable through
     #: its published port, and compose sets that explicitly.
     host: str = "127.0.0.1"
@@ -270,21 +271,97 @@ class AdminSettings(BaseModel):
     #: proxy this must name the proxy, or every visitor is the proxy and five
     #: wrong guesses from anyone lock everyone out of the login.
     forwarded_allow_ips: str = ""
+    #: Console SSO (FR-AUTH-09): the provider, and this console's client among
+    #: its users. The provider is the one the MCP front names -- `OIDC_ISSUER`
+    #: is shared; the client credentials below are the console's alone. The
+    #: three ADMIN_ values turn SSO on together or not at all; a
+    #: half-configured console refuses to start rather than half-enforce.
+    oidc_issuer: str | None = None
+    oidc_client_id: str | None = None
+    #: Only a confidential client needs one: with PKCE the console may stay
+    #: public, and then this stays empty.
+    oidc_client_secret: str | None = None
+    #: Signs the session cookie when SSO is live, in place of the token.
+    session_secret: str | None = None
+    #: This console's public URL. The provider must have the redirect URI
+    #: registered as exactly `ADMIN_PUBLIC_URL` + `/auth/callback`.
+    public_url: str | None = None
 
     @field_validator("token")
     @classmethod
-    def _long_enough(cls, value: str) -> str:
-        if len(value.strip()) < MIN_ADMIN_TOKEN_LENGTH:
+    def _long_enough(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if len(value.strip()) < MIN_ADMIN_SECRET_LENGTH:
             raise ValueError(
-                f"must be at least {MIN_ADMIN_TOKEN_LENGTH} characters -- "
+                f"ADMIN_TOKEN must be at least {MIN_ADMIN_SECRET_LENGTH} characters -- "
                 "generate one with `openssl rand -hex 24`"
             )
         return value.strip()
 
+    @field_validator("session_secret")
+    @classmethod
+    def _secret_long_enough(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if len(value.strip()) < MIN_ADMIN_SECRET_LENGTH:
+            raise ValueError(
+                f"ADMIN_SESSION_SECRET must be at least {MIN_ADMIN_SECRET_LENGTH} characters -- "
+                "generate one with `openssl rand -hex 24`"
+            )
+        return value.strip()
+
+    @field_validator("public_url")
+    @classmethod
+    def _absolute_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip().rstrip("/")
+        if not value.startswith(("http://", "https://")):
+            raise ValueError(
+                "ADMIN_PUBLIC_URL must be an absolute http(s) URL, e.g. https://kb.example.com"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "AdminSettings":
+        """One credential path at a time: the token, or SSO in full (FR-AUTH-09)."""
+        sso = {
+            "ADMIN_OIDC_CLIENT_ID": self.oidc_client_id,
+            "ADMIN_SESSION_SECRET": self.session_secret,
+            "ADMIN_PUBLIC_URL": self.public_url,
+        }
+        if not any(sso.values()):
+            if self.token is None:
+                raise ValueError("ADMIN_TOKEN is required when console SSO is not configured")
+            return self
+        missing = [name for name, value in sso.items() if not value]
+        if missing:
+            raise ValueError(
+                "console SSO is half-configured: "
+                + ", ".join(missing)
+                + " -- ADMIN_OIDC_CLIENT_ID, ADMIN_SESSION_SECRET and ADMIN_PUBLIC_URL must be set together"
+            )
+        if not self.oidc_issuer:
+            raise ValueError("OIDC_ISSUER is required when console SSO is configured")
+        return self
+
+    @property
+    def sso_live(self) -> bool:
+        """Whether the console signs in through the provider (FR-AUTH-09)."""
+        return bool(self.oidc_client_id and self.session_secret and self.public_url)
+
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "AdminSettings":
         source = os.environ if env is None else env
-        if not source.get("ADMIN_TOKEN"):
+        sso_present = any(
+            (source.get(name) or "").strip()
+            for name in ("ADMIN_OIDC_CLIENT_ID", "ADMIN_SESSION_SECRET", "ADMIN_PUBLIC_URL")
+        )
+        # The token stays required unless SSO is being configured at all: a
+        # half-typed SSO block must not quiet the refusal (the validator below
+        # names what is missing).
+        if not sso_present and not (source.get("ADMIN_TOKEN") or "").strip():
             raise MissingSetting("ADMIN_TOKEN")
         values: dict[str, object] = {}
         for field, variable in (
@@ -294,6 +371,11 @@ class AdminSettings(BaseModel):
             ("static_dir", "ADMIN_STATIC_DIR"),
             ("session_hours", "ADMIN_SESSION_HOURS"),
             ("forwarded_allow_ips", "ADMIN_FORWARDED_ALLOW_IPS"),
+            ("oidc_issuer", "OIDC_ISSUER"),
+            ("oidc_client_id", "ADMIN_OIDC_CLIENT_ID"),
+            ("oidc_client_secret", "ADMIN_OIDC_CLIENT_SECRET"),
+            ("session_secret", "ADMIN_SESSION_SECRET"),
+            ("public_url", "ADMIN_PUBLIC_URL"),
         ):
             raw = source.get(variable)
             if raw not in (None, ""):
@@ -303,4 +385,4 @@ class AdminSettings(BaseModel):
         return cls.model_validate(values)
 
 
-MIN_ADMIN_TOKEN_LENGTH = 32
+MIN_ADMIN_SECRET_LENGTH = 32

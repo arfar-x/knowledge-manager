@@ -11,7 +11,7 @@ def main() -> None:  # pragma: no cover -- wiring and uvicorn
 
     from kb.adapters.inbound.admin.app import AdminServices, build_app
     from kb.config import AdminSettings, MissingSetting, Settings
-    from kb.container import build_admin
+    from kb.container import build_admin, build_admin_sso
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     try:
@@ -21,7 +21,8 @@ def main() -> None:  # pragma: no cover -- wiring and uvicorn
         # an unauthenticated write surface.
         raise SystemExit(f"{exc.variable} is not set -- refusing to start the console without a token")
     except ValueError as exc:
-        raise SystemExit(f"ADMIN_TOKEN: {exc}")
+        # The settings' own message: it names the variable at fault.
+        raise SystemExit(str(exc))
 
     settings = Settings.from_env()
     container = build_admin(settings)
@@ -39,6 +40,7 @@ def main() -> None:  # pragma: no cover -- wiring and uvicorn
         manage_forms=container.manage_forms,
         draft_summary=container.draft_summary,
         get_entry=container.get_entry,
+        sso=build_admin_sso(admin),
         extras=container.extras,
     )
     try:

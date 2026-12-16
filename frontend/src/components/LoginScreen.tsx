@@ -6,7 +6,7 @@ import { ApiError } from '../api/client';
 import { ErrorNotice } from './ui/ConfirmDialog';
 import { button, input, label } from './ui/styles';
 
-export function LoginScreen({ onLoggedIn }: { onLoggedIn: () => void }) {
+export function LoginScreen({ onLoggedIn, ssoLive = false }: { onLoggedIn: () => void; ssoLive?: boolean }) {
   const [token, setToken] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -43,32 +43,49 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: () => void }) {
           </div>
         </div>
 
-        <div>
-          <label htmlFor="token" className={label}>
-            Admin token
-          </label>
-          <input
-            id="token"
-            type="password"
-            autoComplete="current-password"
-            autoFocus
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            className={input}
-            placeholder="ADMIN_TOKEN from .env"
-            required
-          />
-          <p className="mt-1.5 text-[11px] text-slate-500">
-            It is the <code className="text-slate-400">ADMIN_TOKEN</code> in the stack&apos;s <code className="text-slate-400">.env</code>.
-          </p>
-        </div>
+        {ssoLive ? (
+          <div className="space-y-4">
+            <p className="text-xs leading-relaxed text-slate-400">
+              This console signs in through your organization&apos;s identity provider. Only
+              accounts holding the admin role get in.
+            </p>
+            {/* A plain link: the flow is a server route, and the door must work
+                without a script. The token is retired while SSO is live. */}
+            <a href="/auth/login" className={`${button.primary} w-full justify-center`}>
+              <LogIn className="h-4 w-4" />
+              Sign in with SSO
+            </a>
+          </div>
+        ) : (
+          <>
+            <div>
+              <label htmlFor="token" className={label}>
+                Admin token
+              </label>
+              <input
+                id="token"
+                type="password"
+                autoComplete="current-password"
+                autoFocus
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                className={input}
+                placeholder="ADMIN_TOKEN from .env"
+                required
+              />
+              <p className="mt-1.5 text-[11px] text-slate-500">
+                It is the <code className="text-slate-400">ADMIN_TOKEN</code> in the stack&apos;s <code className="text-slate-400">.env</code>.
+              </p>
+            </div>
 
-        {error ? <ErrorNotice message={error} /> : null}
+            {error ? <ErrorNotice message={error} /> : null}
 
-        <button type="submit" className={`${button.primary} w-full justify-center`} disabled={busy || !token.trim()}>
-          <LogIn className="h-4 w-4" />
-          {busy ? 'Checking…' : 'Log in'}
-        </button>
+            <button type="submit" className={`${button.primary} w-full justify-center`} disabled={busy || !token.trim()}>
+              <LogIn className="h-4 w-4" />
+              {busy ? 'Checking…' : 'Log in'}
+            </button>
+          </>
+        )}
       </form>
     </main>
   );

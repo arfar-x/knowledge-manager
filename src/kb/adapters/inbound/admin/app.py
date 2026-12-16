@@ -19,16 +19,18 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping
 
+from authlib.integrations.starlette_client import OAuthError
 from pydantic import TypeAdapter, ValidationError
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 from kb.adapters.inbound.admin import views
 from kb.adapters.inbound.admin.auth import COOKIE, Auth, csrf_ok, same_origin
+from kb.adapters.outbound.oidc import caller_from_claims
 from kb.adapters.outbound.source_factory import missing_credentials
 from kb.application.ports.clock import Clock
 from kb.application.ports.heartbeat import HeartbeatStore
@@ -85,6 +87,8 @@ class AdminServices:
     manage_forms: Any = None
     draft_summary: Any = None
     get_entry: Any = None
+    #: `ConsoleSSO` (FR-AUTH-09); None when the console opens with the token.
+    sso: Any = None
     extras: dict[str, Any] = field(default_factory=dict)
 
 
@@ -99,6 +103,24 @@ class _Json(JSONResponse):
 
 def _json(content: Any, status: int = 200, **kwargs: Any) -> JSONResponse:
     return _Json(content, status_code=status, **kwargs)
+
+
+def _sso_page(status: int, title: str, message: str) -> Response:
+    """A plain HTML page for the SSO routes: the operator is mid-redirect, not
+    in the app, so a JSON error would be a wall of text in a browser tab. The
+    console's CSP allows inline styles and no script runs here (FR-AUTH-09)."""
+    return HTMLResponse(
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f"<title>{title} &middot; Knowledge Manager console</title>"
+        "<style>body{font-family:system-ui,sans-serif;background:#020617;color:#e2e8f0;"
+        "display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}"
+        "main{max-width:28rem;padding:2rem}h1{font-size:1.25rem;margin:0 0 .75rem}"
+        "p{color:#94a3b8;line-height:1.5}a{color:#818cf8}</style></head><body><main>"
+        f"<h1>{title}</h1><p>{message}</p>"
+        '<p><a href="/">Back to the console</a></p>'
+        "</main></body></html>",
+        status_code=status,
+    )
 
 
 #: What any request body may be, except a record's. Nothing but a record is big:
@@ -148,7 +170,18 @@ def build_app(
 ) -> Starlette:
     import time
 
-    auth = Auth(settings.token, session_seconds=settings.session_hours * 3600, now=now or time.time)
+    sso_live = settings.sso_live
+    if sso_live and settings.token:
+        logger.warning("ADMIN_TOKEN is set but console SSO is live; the token is retired (FR-AUTH-09)")
+    # One credential path at a time (FR-AUTH-09): the shared token, or the
+    # provider's session secret. With SSO live the token is retired outright
+    # -- it is neither a valid bearer nor the cookie's key any more.
+    auth = Auth(
+        settings.session_secret if sso_live else settings.token,
+        session_seconds=settings.session_hours * 3600,
+        now=now or time.time,
+        bearer_token=None if sso_live else settings.token,
+    )
     request_sync = RequestSync(services.queue, services.clock)
     static_dir = Path(settings.static_dir)
 
@@ -233,11 +266,15 @@ def build_app(
         return _json({"status": "ok"})
 
     async def session_state(request: Request) -> Response:
-        return _json({"authenticated": auth.authenticated(request) is not None})
+        return _json({"authenticated": auth.authenticated(request) is not None, "sso_live": sso_live})
 
     async def login(request: Request) -> Response:
         if not csrf_ok(request):
             return _error(403, "csrf", "this request did not come from the console")
+        if sso_live:
+            # FR-AUTH-09: the token is retired, so say so instead of pretending
+            # a correct token is a wrong one.
+            return _error(401, "sso_live", "the console signs in through the provider; the shared token is retired")
         client = request.client.host if request.client else "unknown"
         wait = auth.locked_out(client)
         if wait:
@@ -272,6 +309,58 @@ def build_app(
             return _error(403, "csrf", "this request did not come from the console")
         response = _json({"authenticated": False})
         response.delete_cookie(COOKIE, path="/")
+        return response
+
+    # -- SSO (FR-AUTH-09): mounted only when the console is configured for it ---
+    # Both routes are GET navigations: the CSRF header rule (FR-ADM-03) guards
+    # requests that change state, and the flow's own CSRF protection is the
+    # state parameter, checked by authlib against the session cookie.
+
+    async def sso_start(request: Request) -> Response:
+        try:
+            return await services.sso.start(request)
+        except OAuthError as exc:
+            logger.warning("console SSO could not start: %s", exc)
+            return _sso_page(
+                502, "Sign-in could not start",
+                "The provider could not be reached, or the console's client is misconfigured. "
+                "An operator should check the console log.",
+            )
+        except Exception:
+            logger.exception("console SSO start failed")
+            return _sso_page(500, "Sign-in could not start", "The console hit an unexpected error; see its log.")
+
+    async def sso_callback(request: Request) -> Response:
+        try:
+            token = await services.sso.finish(request)
+        except OAuthError as exc:
+            logger.warning("console SSO callback refused: %s", exc)
+            return _sso_page(
+                400, "Sign-in failed",
+                "The sign-in could not be completed -- it may have expired or already been used. "
+                "Start again from the console.",
+            )
+        except Exception:
+            logger.exception("console SSO callback failed")
+            return _sso_page(500, "Sign-in failed", "The console hit an unexpected error; see its log.")
+        try:
+            caller = caller_from_claims(token.get("userinfo") or {})
+        except ValueError:
+            logger.warning("console SSO: the provider's claims could not be read")
+            return _sso_page(400, "Sign-in failed", "The provider's response could not be read. An operator should check the console log.")
+        if not caller.operator:
+            # Signed in, but not an operator: the console is for the `admin` role only.
+            return _sso_page(403, "Not an admin", "You are signed in, but this account does not hold the admin role this console requires.")
+        response = RedirectResponse("/", status_code=302)
+        response.set_cookie(
+            COOKIE,
+            auth.issue_cookie(),
+            max_age=auth.ttl_seconds,
+            httponly=True,
+            samesite="strict",
+            secure=settings.cookie_secure,
+            path="/",
+        )
         return response
 
     # -- reads ---------------------------------------------------------------
@@ -765,8 +854,17 @@ def build_app(
         return FileResponse(root / "index.html")
 
     api = lambda handler: protected(handler)  # noqa: E731 - reads as a table below
+    sso_routes = (
+        [
+            Route("/auth/login", sso_start, methods=["GET"]),
+            Route("/auth/callback", sso_callback, methods=["GET"]),
+        ]
+        if services.sso is not None
+        else []
+    )
     routes = [
         Route("/health", health),
+        *sso_routes,
         Route("/api/session", session_state, methods=["GET"]),
         Route("/api/session", login, methods=["POST"]),
         Route("/api/session", logout, methods=["DELETE"]),
@@ -811,6 +909,23 @@ def build_app(
         return response
 
     app = Starlette(routes=routes)
+    if services.sso is not None:
+        # The flow's state -- PKCE verifier, nonce, redirect URI -- rides in
+        # this signed cookie from /auth/login to /auth/callback (FR-AUTH-09).
+        # Lax, because the provider's redirect back is a cross-site top-level
+        # GET; Strict would withhold the cookie and break every login. The
+        # cookie lives minutes, not the session's hours: it is flow state,
+        # consumed by the callback, not a credential.
+        from starlette.middleware.sessions import SessionMiddleware
+
+        app.add_middleware(
+            SessionMiddleware,
+            secret_key=settings.session_secret,
+            session_cookie="kb_admin_sso_state",
+            max_age=600,
+            same_site="lax",
+            https_only=settings.cookie_secure,
+        )
     app.add_middleware(BaseHTTPMiddleware, dispatch=harden)
     if settings.forwarded_allow_ips:
         # Behind a reverse proxy every connection comes from the proxy, so the

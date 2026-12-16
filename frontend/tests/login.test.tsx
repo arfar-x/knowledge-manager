@@ -36,4 +36,14 @@ describe('LoginScreen', () => {
     render(<LoginScreen onLoggedIn={() => undefined} />);
     expect(screen.getByRole('button', { name: /log in/i })).toBeDisabled();
   });
+
+  it('offers the provider login, and no token form, when SSO is live', () => {
+    mockFetch({});
+    render(<LoginScreen ssoLive onLoggedIn={() => undefined} />);
+
+    const link = screen.getByRole('link', { name: /sign in with sso/i });
+    expect(link).toHaveAttribute('href', '/auth/login');
+    expect(screen.queryByLabelText('Admin token')).toBeNull();
+    expect(screen.queryByRole('button', { name: /log in/i })).toBeNull();
+  });
 });

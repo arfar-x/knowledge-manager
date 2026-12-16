@@ -67,12 +67,31 @@ See [`OPERATOR_GUIDE.md`](OPERATOR_GUIDE.md#the-admin-console). Set the first tw
 
 | Variable | Required | Default | Notes |
 |---|---|---|---|
-| `ADMIN_TOKEN` | to run it | none | The one credential for the console, at least 32 characters; it refuses to start without it. Sessions are signed with a key derived from it, so changing it signs everyone out. |
+| `ADMIN_TOKEN` | to run it, unless SSO is configured | none | The one credential for the console, at least 32 characters; it refuses to start without it or a full SSO configuration. Sessions are signed with a key derived from it, so changing it signs everyone out. Retired when console SSO is live. |
 | `ADMIN_DB_PASSWORD` | to run it | none | Password for `kb_admin`, the database role the console uses: it reads everything and writes only its own tables, never the catalog. Use letters and digits (it is put into a connection URL). |
 | `ADMIN_PORT` / `ADMIN_BIND` | no | `8324` / `127.0.0.1` | Where it is published. Widen the bind only behind a TLS proxy you control. |
 | `ADMIN_COOKIE_SECURE` | no | `false` | Set `true` behind TLS so the session cookie is never sent in the clear. |
 | `ADMIN_SESSION_HOURS` | no | `12` | How long a login lasts. |
 | `ADMIN_FORWARDED_ALLOW_IPS` | no | empty | The address of a reverse proxy in front of the console (comma separated; `*` trusts everyone, do not). Only from these is `X-Forwarded-For` believed. Without it, behind a proxy, every visitor is the proxy: five wrong guesses from anyone lock the login for everyone. Also have the proxy pass `Host` unchanged -- the console compares it with the browser's `Origin` -- and set `ADMIN_COOKIE_SECURE=true`. |
+
+Console SSO (FR-AUTH-09), optional: sign in through the OIDC provider instead
+of the shared token. `ADMIN_OIDC_CLIENT_ID`, `ADMIN_SESSION_SECRET` and
+`ADMIN_PUBLIC_URL` turn it on together or not at all -- a half-configured
+console refuses to start, naming what is missing. `OIDC_ISSUER` (above) names
+the provider; setting it alone does not change the console.
+
+| Variable | Required | Default | Notes |
+|---|---|---|---|
+| `ADMIN_OIDC_CLIENT_ID` | for SSO | none | The console's client, registered at the provider. Its redirect URI must be exactly `ADMIN_PUBLIC_URL` + `/auth/callback`. PKCE is on, so the client may be public. |
+| `ADMIN_OIDC_CLIENT_SECRET` | no | none | Only a confidential client needs one; leave it empty for a public client. |
+| `ADMIN_SESSION_SECRET` | for SSO | none | Signs the session cookie when SSO is live, at least 32 characters (`openssl rand -hex 24`). Changing it signs everyone out. |
+| `ADMIN_PUBLIC_URL` | for SSO | none | This console's public URL, e.g. `https://kb.example.com`. The login state cookie needs `ADMIN_COOKIE_SECURE=true` behind anything but loopback. |
+
+When SSO is live the shared token stops working -- neither pasted nor as a
+bearer -- and only callers whose verified token carries the `admin` role claim
+get in; everyone else is refused with a "not an admin" page. See
+[`OPERATOR_GUIDE.md`](OPERATOR_GUIDE.md#the-admin-console) for the
+provider-side setup.
 
 The console reads `OPENAI_*` and `SUMMARY_LANGUAGES` too (for "generate
 summary" and the languages of a record). It is given no source credentials.

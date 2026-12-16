@@ -4,6 +4,10 @@ One shared token from `.env`. A person pastes it into the login screen and gets
 a signed cookie; a script sends it as a bearer token. Both end the moment the
 token changes, because the cookie's key is derived from it.
 
+With console SSO configured (FR-AUTH-09) the provider's login issues the same
+cookie instead, keyed by `ADMIN_SESSION_SECRET`, and the shared token stops
+working: neither pasting it nor presenting it as a bearer opens anything.
+
 The threat this has to hold against is not a clever attacker so much as a page
 on another site that makes the operator's browser send a request: so a request
 that changes anything must carry a header only this console's own page sets,
@@ -43,18 +47,30 @@ def _unb64(text: str) -> bytes:
 
 
 class Auth:
-    def __init__(self, token: str, *, session_seconds: float, now: Callable[[], float] = time.time) -> None:
-        self._token = token.encode("utf-8")
-        # Derived, not the token itself, so a leaked cookie is not the token and
-        # a changed token invalidates every cookie.
-        self._key = hashlib.sha256(b"kb-admin-session:" + self._token).digest()
+    def __init__(
+        self,
+        secret: str,
+        *,
+        session_seconds: float,
+        now: Callable[[], float] = time.time,
+        bearer_token: str | None = None,
+    ) -> None:
+        # Derived, not the secret itself, so a leaked cookie is not the secret
+        # and a changed secret invalidates every cookie. The secret is the
+        # shared token when SSO is off, ADMIN_SESSION_SECRET when it is on
+        # (FR-AUTH-09) -- so the two credentials never share a key.
+        self._key = hashlib.sha256(b"kb-admin-session:" + secret.encode("utf-8")).digest()
+        # What a script may still present as a bearer, or None when SSO is live
+        # and the shared token is retired: then nothing matches, and no request
+        # is admitted by bearer again.
+        self._token = bearer_token.encode("utf-8") if bearer_token else None
         self._ttl = session_seconds
         self._now = now
         self._failures: dict[str, deque[float]] = defaultdict(deque)
 
     # -- the token -----------------------------------------------------------
     def token_matches(self, candidate: str) -> bool:
-        return hmac.compare_digest(candidate.encode("utf-8"), self._token)
+        return self._token is not None and hmac.compare_digest(candidate.encode("utf-8"), self._token)
 
     def bearer(self, request: Request) -> bool:
         header = request.headers.get("authorization", "")

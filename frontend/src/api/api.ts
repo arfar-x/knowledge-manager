@@ -40,7 +40,7 @@ function query(params: Record<string, string | number | null | undefined>): stri
 }
 
 export const api = {
-  session: () => get<{ authenticated: boolean }>('/api/session'),
+  session: () => get<{ authenticated: boolean; sso_live: boolean }>('/api/session'),
   login: (token: string) => post<{ authenticated: boolean }>('/api/session', { token }),
   logout: () => del<{ authenticated: boolean }>('/api/session'),
 

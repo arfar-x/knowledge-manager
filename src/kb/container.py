@@ -20,7 +20,9 @@ from kb.application.use_cases.sync_source import SyncSource
 from kb.config import Settings
 
 if TYPE_CHECKING:  # the adapter is imported lazily, see below
+    from kb.adapters.inbound.admin.sso import ConsoleSSO
     from kb.adapters.outbound.postgres_store import PostgresEntryStore
+    from kb.config import AdminSettings
     from kb.domain.visibility import Caller
 
 
@@ -135,6 +137,20 @@ def build_mcp_auth(settings: Settings) -> tuple[Any, Callable[[], "Caller"]]:
     from kb.adapters.outbound.oidc import build_auth
 
     return build_auth(settings)
+
+
+def build_admin_sso(admin_settings: AdminSettings) -> ConsoleSSO | None:
+    """The console's SSO client, or None when it opens with the token (FR-AUTH-09).
+
+    Built here because the composition root is the only place adapters are
+    constructed: the authlib client is registered against the provider here,
+    and the console receives it as a dependency, never builds it itself.
+    """
+    from kb.adapters.inbound.admin.sso import build_sso
+
+    if not admin_settings.sso_live:
+        return None
+    return build_sso(admin_settings)
 
 
 @dataclass(slots=True)

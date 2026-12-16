@@ -343,7 +343,9 @@ role `admin` -- operator status under FR-VIS-12's rule. The service knows the
 provider only through its issuer URL; no product is named here. Without the
 configuration the server behaves exactly as FR-VIS-10 describes. It still never
 issues tokens, never runs a login page, and accepts no per-user query variables
-beyond the token itself.
+beyond the token itself. The admin console is the one exception, and only for
+its own door: with its own client configured it runs a provider login there
+(FR-AUTH-09) -- the MCP front stays a pure resource server either way.
 
 | id | Requirement | Status |
 |---|---|---|
@@ -355,7 +357,7 @@ beyond the token itself.
 | FR-AUTH-06 | A failure mapping a verified token to a caller MUST NOT fail the request: the caller is treated as anonymous (FR-VIS-11) and the failure is logged. | done |
 | FR-AUTH-07 | No response, log line or error message MUST carry the value of a bearer token; a verification failure MUST be reported by class -- expired, bad signature, wrong issuer or audience -- never by echoing the token. | done |
 | FR-AUTH-08 | With the server's public URL configured alongside the issuer, the server MUST advertise resource metadata (RFC 9728) so OAuth-capable clients can discover the authorization server; without it, token verification and refusal MUST still work for clients that send a fixed token. | done |
-| FR-AUTH-09 | The admin console MUST offer login through the provider, and only callers holding the `admin` role MUST reach it; the shared admin token MUST stop working when SSO login is live. | planned |
+| FR-AUTH-09 | The admin console MUST offer login through the provider, and only callers holding the `admin` role MUST reach it; the shared admin token MUST stop working when SSO login is live. | done |
 
 ## 7. Non-functional requirements
 

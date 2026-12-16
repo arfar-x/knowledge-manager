@@ -196,7 +196,7 @@ def test_every_endpoint_but_the_health_check_needs_a_login(anon):
     assert anon.put("/api/forms/x", json={}, headers=CSRF).status_code == 401
     assert anon.delete("/api/forms/x", headers=CSRF).status_code == 401
     assert anon.post("/api/forms/draft-summary", json={}, headers=CSRF).status_code == 401
-    assert anon.get("/api/session").json() == {"authenticated": False}
+    assert anon.get("/api/session").json() == {"authenticated": False, "sso_live": False}
 
 
 def test_a_wrong_token_is_refused_and_the_right_one_logs_in(anon):
@@ -204,7 +204,7 @@ def test_a_wrong_token_is_refused_and_the_right_one_logs_in(anon):
     assert anon.post("/api/session", json={"token": "x" * 40}, headers=CSRF).status_code == 401
     assert anon.get("/api/overview").status_code == 401
     assert anon.post("/api/session", json={"token": TOKEN}, headers=CSRF).status_code == 200
-    assert anon.get("/api/session").json() == {"authenticated": True}
+    assert anon.get("/api/session").json() == {"authenticated": True, "sso_live": False}
     assert anon.get("/api/overview").status_code == 200
 
 

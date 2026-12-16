@@ -20,18 +20,22 @@ type Auth = 'checking' | 'out' | 'in';
 
 export default function App() {
   const [auth, setAuth] = useState<Auth>('checking');
+  const [ssoLive, setSsoLive] = useState(false);
 
   useEffect(() => {
     setUnauthorizedHandler(() => setAuth('out'));
     api
       .session()
-      .then((s) => setAuth(s.authenticated ? 'in' : 'out'))
+      .then((s) => {
+        setSsoLive(s.sso_live);
+        setAuth(s.authenticated ? 'in' : 'out');
+      })
       .catch(() => setAuth('out'));
     return () => setUnauthorizedHandler(null);
   }, []);
 
   if (auth === 'checking') return <Loading />;
-  if (auth === 'out') return <LoginScreen onLoggedIn={() => setAuth('in')} />;
+  if (auth === 'out') return <LoginScreen ssoLive={ssoLive} onLoggedIn={() => setAuth('in')} />;
   return (
     <ToastProvider>
       <ConsoleProvider>

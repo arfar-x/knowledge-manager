@@ -355,9 +355,45 @@ this changes who logs in, not what the console may do.
   HTTP tests in `tests/adapters/test_mcp_auth.py`; a real-provider leg would add
   a moving part the unit suite does not need. Left as a possible later addition.
 
+## What the builder decided (phase 2, as built)
+
+- **authlib runs the flow.** `StarletteOAuth2App` (declared in the `admin`
+  extra; it arrives transitively via fastmcp either way) builds the authorize
+  URL, PKCE S256, the state check, the exchange and the id_token verification;
+  its Starlette integration keeps the flow's state in a signed session cookie
+  (`SessionMiddleware`, mode 1 -- no cache adapter, nothing new to run). The
+  earlier "no new dependency" consideration lost to ~40 lines of hand-rolled
+  security-critical plumbing it would have meant writing instead.
+  `itsdangerous` joins the extra because SessionMiddleware imports it.
+- **One new signing secret.** `ADMIN_SESSION_SECRET` keys the final
+  `kb_admin_session` cookie when SSO is live, in place of the token-derived
+  key; `Auth` grew a `bearer_token` argument that is `None` when SSO is live,
+  so the retired token matches nothing. Decision #10 holds outright: the token
+  is neither a valid bearer nor a valid cookie key any more.
+- **The switch is console-owned.** `ADMIN_OIDC_CLIENT_ID`,
+  `ADMIN_SESSION_SECRET` and `ADMIN_PUBLIC_URL` turn SSO on together or not at
+  all (a half-configuration refuses to start, naming what is missing);
+  `OIDC_ISSUER` is reused -- the same provider, and setting it alone still
+  leaves the MCP front anonymous, because MCP auth also needs its audience.
+- **The token-paste form stays when SSO is off.** The phase-2 sketch had the
+  form disappear; as built the console is opt-in, so the form is the whole
+  login until the three variables are set, and a single "Sign in with SSO"
+  link replaces it after. `/api/session` reports `sso_live` so the page knows
+  which door to show.
+- **Routes and cookies.** `GET /auth/login` and `GET /auth/callback` are mounted
+  only when SSO is configured; both are top-level GET navigations, so the
+  state-cookie is `SameSite=lax` (the provider's redirect back is cross-site)
+  with a 10-minute life, while the session cookie keeps `SameSite=strict`.
+  Logout reuses `DELETE /api/session`. Errors and the "not an admin" refusal
+  are server-rendered pages -- the operator is mid-redirect, not in the app.
+- **Tests stay offline.** `tests/adapters/test_admin_sso.py` stubs the three
+  points where authlib would touch the network (discovery, the exchange, the
+  id_token check) and drives the real redirect, state and cookie logic; the
+  crypto verification is authlib's contract, not this suite's to re-prove.
+
 ## Rollout
 
 Auth is off by default: existing deployments are unaffected until the variables
 are set. Tier 1 is two variables; tier 2 adds the public URL. Turning it on is a
 config change plus provider client setup — no data migration, no reindex. Phase 2
-lands separately with its own `planned` row.
+(console login) has landed too, on its own row, FR-AUTH-09.
