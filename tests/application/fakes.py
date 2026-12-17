@@ -321,13 +321,23 @@ class FakeGraphStore:
             return None
         return entry if self._entries._visible(entry, caller) else None
 
-    def top_nodes(self, *, limit: int):
+    def top_nodes(self, *, limit: int, query: str | None = None):
         degrees: dict[str, int] = {}
         for edge in self.edges:
             for entry_id in (edge.subject_entry_id, edge.object_entry_id):
                 if self._entries.get(entry_id) and self._entries.get(entry_id).deleted_at is None:
                     degrees[entry_id] = degrees.get(entry_id, 0) + 1
         ranked = sorted(degrees.items(), key=lambda pair: (-pair[1], pair[0]))
+        if query:
+            needle = query.casefold()
+
+            def folded_titles(entry_id: str) -> list[str]:
+                return [v.casefold() for v in self._entries.entries[entry_id].title.values()]
+
+            ranked = [pair for pair in ranked if any(needle in t for t in folded_titles(pair[0]))]
+            # Exact title matches rank before partial ones (FR-GRV-05); the
+            # sort is stable, so connectivity order holds within each group.
+            ranked.sort(key=lambda pair: all(t != needle for t in folded_titles(pair[0])))
         return tuple(
             TopNode(
                 entry_id=entry_id,

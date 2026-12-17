@@ -261,6 +261,37 @@ def test_top_nodes_are_ranked_by_connectivity_and_capped(store, graph):
     assert len(graph.top_nodes(limit=1)) == 1
 
 
+def test_top_nodes_search_matches_any_language_and_ranks_exact_first(store, graph):
+    # Covers: FR-GRV-05
+    exact = Entry(
+        id="open:9",
+        type=EntryType.DOC,
+        title={"en": "Gateway Notes"},
+        location=Location(kind="gitlab", ref={"path": "9.md"}, url="https://x/open/9"),
+        source_id="open",
+        content_hash="h1",
+        last_seen_at=NOW,
+    )
+    persian = Entry(
+        id="open:4",
+        type=EntryType.DOC,
+        title={"fa": "درگاه پرداخت"},
+        location=Location(kind="gitlab", ref={"path": "4.md"}, url="https://x/open/4"),
+        source_id="open",
+        content_hash="h1",
+        last_seen_at=NOW,
+    )
+    for row in (exact, persian, entry("open", 2), entry("open", 3)):
+        store.upsert(row)
+    graph.put_edges("open:2", (edge("depends_on", "open:2", "open:3", "open:2"),))
+    # A substring in any language of the title, case-insensitive.
+    assert [n.entry_id for n in graph.top_nodes(limit=10, query="درگاه")] == ["open:4"]
+    # Exact ranks before partial -- open:9 has no edges at all, yet leads;
+    # among the partials, connectivity still decides (open:2 before open:3).
+    found = graph.top_nodes(limit=10, query="gateway notes")
+    assert [n.entry_id for n in found] == ["open:9", "open:2", "open:3"]
+
+
 def test_node_counts_describe_one_entry(store, graph):
     # Covers: FR-GRV-02
     store.upsert(entry("open", 1))

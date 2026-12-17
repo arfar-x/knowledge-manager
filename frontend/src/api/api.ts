@@ -101,7 +101,8 @@ export const api = {
   cancelRequest: (id: number) => del<{ cancelled: number }>(`/api/sync/requests/${id}`),
 
   // The graph view is read-only: top nodes first, detail on selection.
-  graphTop: (limit = 20) => get<GraphTopResponse>(`/api/graph/top${query({ limit })}`),
+  graphTop: (limit = 20, q?: string) =>
+    get<GraphTopResponse>(`/api/graph/top${query({ limit, q: q || undefined })}`),
   graphNode: (entryId: string) =>
     get<GraphNodeResponse>(`/api/graph/nodes/${encodeURIComponent(entryId)}`),
   graphRelations: (entryId: string, kinds?: string[], limit = 20) =>

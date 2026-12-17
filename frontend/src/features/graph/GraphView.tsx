@@ -4,20 +4,21 @@
 // force-settled SVG graph (ForceGraph): no graph library, because the console
 // shows one node at a time and a dozen nodes never need an engine.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
-import { ChevronLeft, ChevronRight, GitBranch } from 'lucide-react';
+import { GitBranch } from 'lucide-react';
 
 import { api } from '../../api/api';
 import type { GraphNodeResponse } from '../../api/types';
 import { Badge } from '../../components/ui/Badge';
 import { Empty, LoadError, Loading, Page } from '../../components/ui/Page';
-import { button, card, sectionTitle } from '../../components/ui/styles';
+import { Pagination } from '../../components/ui/Pagination';
+import { card, input, sectionTitle } from '../../components/ui/styles';
 import { useResource } from '../../lib/useResource';
 import { ForceGraph } from './ForceGraph';
 
-/** Top nodes per page; the endpoint caps at 100, the list paginates what it gets. */
-const PAGE = 10;
+/** The endpoint caps at 100; the list pages what it gets. */
+const FETCH_LIMIT = 100;
 
 export function GraphView({
   param,
@@ -26,13 +27,26 @@ export function GraphView({
   param: string | null;
   onNavigate: (name: string, param?: string | number | null) => void;
 }) {
-  const top = useResource(() => api.graphTop(100), [], 30000);
   const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(10);
+  const [text, setText] = useState('');
+  const [query, setQuery] = useState('');
+  // A paused breath before the term leaves the keyboard, so typing a title
+  // does not fire one request per keystroke.
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(text.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [text]);
+
+  const top = useResource(() => api.graphTop(FETCH_LIMIT, query || undefined), [query], 30000);
+  useEffect(() => {
+    setPage(0);
+  }, [query]);
   const total = top.data?.nodes.length ?? 0;
-  const pages = Math.max(1, Math.ceil(total / PAGE));
+  const pages = Math.max(1, Math.ceil(total / pageSize));
   const current = Math.min(page, pages - 1);
-  const from = current * PAGE;
-  const pageNodes = (top.data?.nodes ?? []).slice(from, from + PAGE);
+  const from = current * pageSize;
+  const pageNodes = (top.data?.nodes ?? []).slice(from, from + pageSize);
 
   return (
     <Page
@@ -46,6 +60,13 @@ export function GraphView({
         <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <div className={`${card} p-5`}>
             <h2 className={`${sectionTitle} mb-3`}>Top nodes</h2>
+            <input
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              aria-label="Search nodes by title"
+              placeholder="Search titles — exact or partial…"
+              className={`${input} mb-3`}
+            />
             {total ? (
               <>
                 <ul className="divide-y divide-slate-800/80">
@@ -64,30 +85,22 @@ export function GraphView({
                     </li>
                   ))}
                 </ul>
-                <div className="mt-3 flex items-center justify-between">
-                  <button
-                    type="button"
-                    aria-label="Previous page of top nodes"
-                    className={button.icon}
-                    disabled={current === 0}
-                    onClick={() => setPage(current - 1)}
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  <span className="text-[11px] text-slate-500">
-                    {from + 1}–{Math.min(from + PAGE, total)} of {total}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="Next page of top nodes"
-                    className={button.icon}
-                    disabled={current === pages - 1}
-                    onClick={() => setPage(current + 1)}
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                </div>
+                <Pagination
+                  from={from + 1}
+                  to={Math.min(from + pageSize, total)}
+                  total={total}
+                  pageSize={pageSize}
+                  onPageSize={(size) => {
+                    setPageSize(size);
+                    setPage(0);
+                  }}
+                  page={current}
+                  pages={pages}
+                  onPage={setPage}
+                />
               </>
+            ) : query ? (
+              <p className="py-4 text-center text-xs text-slate-500">No node titles match “{query}”.</p>
             ) : (
               <p className="py-4 text-center text-xs text-slate-500">
                 No relations yet. They are extracted during sync, from sources that configure a vocabulary.
@@ -167,7 +180,7 @@ function NodeDetail({
               <h2 className={`${sectionTitle} mb-3`}>Excerpts</h2>
               <ul className="space-y-2">
                 {relations.data.chunks.map((chunk) => (
-                  <li key={chunk.position} className="rounded-lg bg-slate-950/60 p-3 text-xs text-slate-300">
+                  <li key={chunk.position} className="rounded-lg bg-slate-950/60 p-3 text-xs break-words text-slate-300">
                     <span className="mr-2 font-mono text-[11px] text-slate-500">#{chunk.position}</span>
                     {chunk.text}
                   </li>

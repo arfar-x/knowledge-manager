@@ -617,7 +617,9 @@ def build_app(
             limit = max(1, min(int(request.query_params.get("limit", 20)), 100))
         except ValueError as exc:
             raise InvalidRequest("limit must be a number") from exc
-        nodes = services.graph.top_nodes(limit=limit)
+        # FR-GRV-05: an optional term narrows by title, exact match first.
+        query = (request.query_params.get("q") or "").strip() or None
+        nodes = services.graph.top_nodes(limit=limit, query=query)
         return _json(
             {
                 "nodes": [

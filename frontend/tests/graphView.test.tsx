@@ -110,11 +110,63 @@ describe('GraphView', () => {
     expect(await screen.findByText('Node 0')).toBeInTheDocument();
     expect(screen.getByText('1–10 of 12')).toBeInTheDocument();
     expect(screen.queryByText('Node 10')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Previous page of top nodes' })).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Next page of top nodes' }));
+    expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
     expect(screen.getByText('Node 10')).toBeInTheDocument();
     expect(screen.getByText('11–12 of 12')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Next page of top nodes' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  });
+
+  it('re-pages when the page size changes', async () => {
+    const nodes = Array.from({ length: 25 }, (_, i) => ({
+      entry_id: `confluence-eng:${i}`,
+      title: { en: `Node ${i}` },
+      degree: 1,
+    }));
+    mockFetch({ ...routes(), 'GET /api/graph/top': { body: { nodes } } });
+    view();
+    expect(await screen.findByText('Node 0')).toBeInTheDocument();
+    expect(screen.queryByText('Node 19')).toBeNull();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Rows per page' }), '20');
+    expect(screen.getByText('Node 19')).toBeInTheDocument();
+    expect(screen.getByText('1–20 of 25')).toBeInTheDocument();
+  });
+
+  it('searches node titles as you type', async () => {
+    const gateway = { entry_id: GATEWAY, title: { en: 'Payments gateway' }, degree: 3 };
+    const ledger = { entry_id: LEDGER, title: { en: 'Refund ledger' }, degree: 1 };
+    const { calls } = mockFetch({
+      ...routes(),
+      'GET /api/graph/top': (call) => ({
+        body: { nodes: call.path.includes('q=ledger') ? [ledger] : [gateway, ledger] },
+      }),
+    });
+    view();
+    expect(await screen.findByText('Payments gateway')).toBeInTheDocument();
+    await userEvent.type(screen.getByRole('textbox', { name: 'Search nodes by title' }), 'ledger');
+    await waitFor(() => expect(calls.some((c) => c.path.includes('q=ledger'))).toBe(true));
+    await waitFor(() => expect(screen.queryByText('Payments gateway')).toBeNull());
+    expect(screen.getByText('Refund ledger')).toBeInTheDocument();
+  });
+
+  it('says so when a search matches nothing', async () => {
+    mockFetch({
+      ...routes(),
+      'GET /api/graph/top': (call) => ({
+        body: {
+          nodes: call.path.includes('q=nowhere')
+            ? []
+            : [
+                { entry_id: GATEWAY, title: { en: 'Payments gateway' }, degree: 3 },
+                { entry_id: LEDGER, title: { en: 'Refund ledger' }, degree: 1 },
+              ],
+        },
+      }),
+    });
+    view();
+    expect(await screen.findByText('Payments gateway')).toBeInTheDocument();
+    await userEvent.type(screen.getByRole('textbox', { name: 'Search nodes by title' }), 'nowhere');
+    expect(await screen.findByText(/No node titles match/)).toBeInTheDocument();
   });
 
   it('says so when the graph holds nothing yet', async () => {

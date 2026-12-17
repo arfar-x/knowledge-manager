@@ -16,7 +16,7 @@ FR-CHK-06 and FR-REL-06 governs the model-facing doors, not this surface
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/api/graph/top` | GET | The overview: top nodes ranked by connectivity, capped, deterministic ties (FR-GRV-01). The `limit` argument is bounded by the store; there is no route that returns the whole graph — the heavy case cannot happen by accident (SC-007). |
+| `/api/graph/top` | GET | The overview: top nodes ranked by connectivity, capped, deterministic ties (FR-GRV-01). An optional `q` term narrows the list to entries whose title — in any language — contains it case-insensitively; an exact title match ranks before a partial one (FR-GRV-05). The `limit` argument is bounded by the store; there is no route that returns the whole graph — the heavy case cannot happen by accident (SC-007). |
 | `/api/graph/nodes/{entry_id}` | GET | One node's detail: its catalog record (path, summary, catalog info), chunk count, edge count, and the fetch hint (FR-GRV-02). |
 | `/api/graph/nodes/{entry_id}/relations` | GET | The bounded one-hop expansion: neighbours with kind, direction, provenance, and catalog link; chunk neighbours carry their excerpt (FR-GRV-02, NFR-GRP-06). |
 | `/api/graph/nodes/{entry_id}/chunks` | GET | The node's chunks with their positions — the detail panel's document view (FR-CHK-05). |

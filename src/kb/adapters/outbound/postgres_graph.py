@@ -186,21 +186,36 @@ class PostgresGraphStore:
             return cursor.rowcount
 
     # -- read side -----------------------------------------------------------
-    def top_nodes(self, *, limit: int) -> tuple[TopNode, ...]:
+    def top_nodes(self, *, limit: int, query: str | None = None) -> tuple[TopNode, ...]:
+        # A term matches any language of the title; position() keeps the term
+        # literal, so a user's % or _ is never a wildcard, and a substring is
+        # the phrase match (FR-GRV-05). Exact titles rank first, then degree.
+        titles = "jsonb_each(COALESCE(e.data->'title', '{}'::jsonb)) AS t(lang, val)"
+        params: dict[str, object] = {"limit": limit}
+        match = exact_first = ""
+        if query:
+            params["q"] = query
+            match = f"""
+                 AND EXISTS (SELECT 1 FROM {titles}
+                              WHERE position(lower(%(q)s) IN lower(val #>> '{{}}')) > 0)"""
+            exact_first = (
+                f"(EXISTS (SELECT 1 FROM {titles} "
+                f"WHERE lower(val #>> '{{}}') = lower(%(q)s))) DESC, "
+            )
         with self._connection.cursor() as cursor:
             cursor.execute(
-                """
+                f"""
                 SELECT e.id, e.data, count(g.id) AS degree
                   FROM entry e
                   LEFT JOIN graph_edge g
                     ON g.subject_entry_id = e.id OR g.object_entry_id = e.id
-                 WHERE e.deleted_at IS NULL
+                 WHERE e.deleted_at IS NULL{match}
                  GROUP BY e.id, e.data
                 -- Ties break by entry id, so two identical overviews agree.
-                 ORDER BY degree DESC, e.id ASC
+                 ORDER BY {exact_first}degree DESC, e.id ASC
                  LIMIT %(limit)s
                 """,
-                {"limit": limit},
+                params,
             )
             return tuple(
                 TopNode(

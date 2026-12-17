@@ -116,6 +116,49 @@ def test_the_overview_shows_top_nodes_ranked_and_capped(graph_client):
     assert len(graph_client.get("/api/graph/top?limit=1").json()["nodes"]) == 1
 
 
+def test_the_overview_searches_titles_exact_match_first(graph_client, graph_world):
+    # Covers: FR-GRV-05
+    overview = Entry(
+        id="confluence-eng:09",
+        type=EntryType.DOC,
+        title={"en": "Payments gateway overview"},
+        summary={"en": "Broader notes on the gateway."},
+        location=Location(kind="confluence", ref={"page_id": "9"}, url="https://wiki/9"),
+        source_id="confluence-eng",
+        last_seen_at=NOW,
+    )
+    graph_world.store.upsert(overview)
+    graph_world.graph.put_edges(
+        overview.id,
+        (
+            Edge(
+                kind="about",
+                subject_entry_id=overview.id,
+                object_entry_id=GATEWAY.id,
+                prov_entry_id=overview.id,
+                prov_position=1,
+            ),
+            Edge(
+                kind="about",
+                subject_entry_id=overview.id,
+                object_entry_id=REFUNDS.id,
+                prov_entry_id=overview.id,
+                prov_position=2,
+            ),
+        ),
+    )
+    # A partial (like / phrase) term, case-insensitive:
+    ids = [n["entry_id"] for n in graph_client.get("/api/graph/top?q=refund").json()["nodes"]]
+    assert ids == [REFUNDS.id]
+    # The exact title outranks the longer one that merely contains it, even
+    # though the longer one's id sorts first.
+    ids = [
+        n["entry_id"]
+        for n in graph_client.get("/api/graph/top", params={"q": "Payments gateway"}).json()["nodes"]
+    ]
+    assert ids == [GATEWAY.id, overview.id]
+
+
 # -- the detail (FR-GRV-02) -------------------------------------------------------
 
 

@@ -238,6 +238,7 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered. Statuses:
 | FR-GRV-02 | Selecting a node MUST show its detail: its catalog record (path, summary, catalog info), its relations as a bounded one-hop expansion, and its chunks with their positions. | done |
 | FR-GRV-03 | The console's graph view MUST follow the console's operator scope (FR-VIS-12): operators see every source; the RBAC filtering of FR-CHK-06 and FR-REL-06 governs the model-facing doors, not the console. | done |
 | FR-GRV-04 | The console's graph surface MUST be read-only: every graph route MUST be a safe method, no graph table MUST be writable through the console, and a test MUST prove the route set contains no write route. Corrections are made in the source documents and arrive at the next sync. | done |
+| FR-GRV-05 | The console's node list MUST be searchable: the overview route MUST accept an optional query term matching any language of an entry's title, case-insensitively, as an exact match or a partial (substring / phrase) match -- an exact title match MUST rank before a partial one, and the result MUST stay ranked by connectivity and capped (FR-GRV-01, NFR-GRP-06). | done |
 
 ### Non-functional — `NFR-GRP`
 

@@ -114,10 +114,12 @@ class GraphStore(Protocol):
 
     # -- read side: questions, bounded and filtered --------------------------
 
-    def top_nodes(self, *, limit: int) -> tuple[TopNode, ...]:
+    def top_nodes(self, *, limit: int, query: str | None = None) -> tuple[TopNode, ...]:
         """The most connected entries, ranked and capped -- the overview's
-        only data. There is no unbounded read anywhere in this port
-        (FR-GRV-01, NFR-GRP-06)."""
+        only data. An optional `query` narrows to entries whose title, in
+        any language, contains it case-insensitively; an exact title match
+        ranks before a partial one (FR-GRV-05). There is no unbounded read
+        anywhere in this port (FR-GRV-01, NFR-GRP-06)."""
         ...
 
     def neighbors(
