@@ -377,6 +377,11 @@ def start_stack() -> dict[str, Proc]:
             ),
         ),
     }
+    # Registered before anything starts: a startup that fails halfway (the
+    # console never comes up) must still have its already-started processes
+    # stopped by main's finally -- an orphaned scheduler keeps polling the
+    # queue and would serve the next run's requests with this run's config.
+    PROCS.update(procs)
     for name in ("wiki", "llm"):
         procs[name].start()
     wait_for(lambda: requests.get(f"{WIKI_URL}/__state", timeout=2).ok, "the fake wiki")
