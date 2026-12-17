@@ -176,13 +176,17 @@ kb-scheduler` shows it working.
 ### 4. Connect a client
 
 Point any MCP client that speaks streamable HTTP at `http://127.0.0.1:8322/mcp`.
-It gets two read-only tools. `kb_search` takes the question twice -- as the user
+It gets four read-only tools. `kb_search` takes the question twice -- as the user
 wrote it (`queries`) and rewritten in the catalog's language
 (`catalog_queries`, required) -- and returns hits with a `fetch` field naming the
 tool and arguments that read the real document. `kb_get` returns everything the
 catalog knows about one entry and, for a source that keeps text, the document
-itself page by page. A client should search first, read the document the hit
-points at, say so when nothing matched, and name what it used.
+itself page by page. `kb_entity` answers "what is X?" -- one named thing's
+aliases and the entries describing it, grouped by source -- from stored data
+alone, so it can be the first call. `kb_related` returns one entry's typed
+relations as bounded context, each with the provenance excerpt it was read
+from. A client should search or ask the entity door first, read the document
+the hit points at, say so when nothing matched, and name what it used.
 
 ### 5. Optionally, share a source's full text
 
@@ -279,6 +283,46 @@ know:
   The console does not edit visibility: change the `groups:` / `roles:` line in
   `sources.yaml`.
 
+### 7. Optionally, extract relations (the graph)
+
+On top of the catalog, the system derives a graph: positioned excerpts of
+synced documents plus typed relations between entries ("the gateway depends
+on the refunds service"). It is derived data -- everything in it comes from
+the source documents, and a correction is made there, not in the graph.
+
+Relation extraction is per source and off by default. Give a source a
+vocabulary in `sources.yaml` and its documents get extracted at sync time:
+
+```yaml
+sources:
+  - id: eng-runbooks
+    kind: confluence
+    spaces: [ENG]
+    graph:
+      kinds: [depends_on, owned_by, part_of]   # the only relations allowed
+      entity_types: [project, system, team]
+```
+
+What to know:
+
+- Only triples inside the vocabulary are stored; anything else is rejected
+  and counted in the run. Edges point at catalog entries, never at strings:
+  a name that resolves to no entry is rejected too.
+- Every edge carries provenance -- the entry whose text made the claim, and
+  the excerpt position it was read from. `kb_related` and the console show
+  it, so a claim can always be traced back to its document.
+- Results are cached per document version: re-syncing an unchanged document
+  costs no model call, and changing a vocabulary re-extracts on the next
+  sync (the cache key includes the vocabulary).
+- Visibility inherits: a relation is served only when both of its entries
+  are visible to the caller, exactly like the entries themselves.
+- After a vocabulary or chunking change, run `kb graph rebuild` (the
+  operator CLI): it recomputes the edge layer from the cache in one
+  transaction. Excerpts are the documents' own text and are refreshed by
+  syncing the source, not by the rebuild.
+- The admin console's Graph view is read-only: top nodes, one node's
+  record, its relations and its excerpts. It never writes the graph.
+
 ## How it stays current
 
 Four mechanisms, each switchable per source in `config/sources.yaml`:
@@ -321,6 +365,7 @@ worst a forged request can achieve is a re-read of documents you already have.
 kb status                     # counts by source and type, overrides, gaps, schema
 kb sources                    # what is configured, and which switch each mechanism is on
 kb sync --source <id> [--mode incremental] [--dry-run]
+kb graph rebuild              # recompute the edge layer after a vocabulary change
 kb gaps                       # searches that found nothing
 kb override set --id <entry> --summary 'en=Better text' --note 'why'
 kb override clear --id <entry>

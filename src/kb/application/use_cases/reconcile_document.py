@@ -24,10 +24,13 @@ from pydantic import BaseModel, ConfigDict
 
 from kb.application.ports.clock import Clock
 from kb.application.ports.entry_store import EntryStore
+from kb.application.ports.extractor import RelationExtractor
+from kb.application.ports.graph_store import GraphStore
 from kb.application.ports.knowledge_source import SourceDocument
 from kb.application.ports.summarizer import Summarizer
 from kb.domain.content import ContentPolicy, prepare
 from kb.domain.entry import Entry
+from kb.domain.graph import Chunk, Vocabulary, chunk_text
 from kb.domain.identity import content_hash, entry_id_for
 from kb.domain.policies import needs_resummarize
 
@@ -52,10 +55,22 @@ class ReconcileResult(BaseModel):
 
 
 class ReconcileDocument:
-    def __init__(self, store: EntryStore, summarizer: Summarizer, clock: Clock) -> None:
+    def __init__(
+        self,
+        store: EntryStore,
+        summarizer: Summarizer,
+        clock: Clock,
+        graph: GraphStore | None = None,
+        extractor: RelationExtractor | None = None,
+    ) -> None:
         self._store = store
         self._summarizer = summarizer
         self._clock = clock
+        # The derived graph layer and its extractor are optional so a
+        # deployment without them still syncs; the funnel stays the one path
+        # either way (FR-REL-01).
+        self._graph = graph
+        self._extractor = extractor
 
     def execute(
         self,
@@ -63,6 +78,7 @@ class ReconcileDocument:
         *,
         force: bool = False,
         content: ContentPolicy | None = None,
+        vocabulary: Vocabulary | None = None,
     ) -> ReconcileResult:
         """`force` bypasses the content-hash gate below: FR-REC-12's escape
         hatch for recovering entries a fixed summarizer defect left
@@ -71,8 +87,11 @@ class ReconcileDocument:
 
         `content` is the source's decision about keeping text; absent means no.
         Not purging here when it is off is deliberate -- turning a source off
-        is a whole-source decision, and `SyncSource` acts on it once per run."""
-        result = self._reconcile(document, force=force)
+        is a whole-source decision, and `SyncSource` acts on it once per run.
+
+        `vocabulary` is the source's configured relation vocabulary; absent
+        (or empty) means no extraction for this source (FR-REL-02)."""
+        result = self._reconcile(document, force=force, vocabulary=vocabulary)
         if content is None or not content.store:
             return result
         return result.model_copy(update={"content_stored": self._keep_text(document, content)})
@@ -87,7 +106,9 @@ class ReconcileDocument:
             return False
         return self._store.put_content(entry_id, text, source_version=document.version)
 
-    def _reconcile(self, document: SourceDocument, *, force: bool) -> ReconcileResult:
+    def _reconcile(
+        self, document: SourceDocument, *, force: bool, vocabulary: Vocabulary | None = None
+    ) -> ReconcileResult:
         entry_id = entry_id_for(document.source_id, document.external_id)
         existing = self._store.get(entry_id)
         digest = content_hash(document.title, document.body, document.version)
@@ -96,11 +117,17 @@ class ReconcileDocument:
         if not force and not needs_resummarize(existing, digest):
             # The document is byte-identical to what we already catalogued.
             # No model call, no rewrite -- only "we checked, it's still here",
-            # which is what keeps a 15-minute cadence affordable.
+            # which is what keeps a 15-minute cadence affordable. The graph
+            # layer is derived from the same bytes, so it is left as it is;
+            # entries catalogued before the graph existed are filled by
+            # `kb graph rebuild` or the next change.
             assert existing is not None  # needs_resummarize(None, ...) is always True
             if existing.deleted_at is not None:
                 self._store.revive(entry_id)
                 self._store.touch(entry_id, at=now, source_version=document.version)
+                # Its graph data went with the deletion (FR-REL-09); the
+                # document is back, so the derived layer is written again.
+                self._graph_data(existing, document, vocabulary)
                 return ReconcileResult(entry_id=entry_id, action=Action.REVIVED, summarized=False)
             if (existing.type, existing.tags) != (document.type, document.tags):
                 # Same text, new classification -- a wiki label added or
@@ -151,9 +178,35 @@ class ReconcileDocument:
             deleted_at=None,
         )
         self._store.upsert(entry)
+        # The derived layer follows the entry in the same funnel step: a
+        # changed document replaces its chunks and edges, and a missing or
+        # unchanged document never gets here (FR-CHK-02, FR-REL-09).
+        self._graph_data(entry, document, vocabulary)
         action = (
             Action.REVIVED
             if existing and existing.deleted_at
             else (Action.UPDATED if existing else Action.CREATED)
         )
         return ReconcileResult(entry_id=entry_id, action=action, summarized=True)
+
+    def _graph_data(
+        self, entry: Entry, document: SourceDocument, vocabulary: Vocabulary | None
+    ) -> None:
+        """Chunks and relations for one entry, inside the funnel -- the only
+        place either is written (FR-CHK-01, FR-REL-01).
+
+        A document with no usable text gets no chunks and no extraction, and
+        that is reported by the counts, not raised (spec 009, edge cases).
+        Extraction failure inside `ExtractRelations` is likewise skipped and
+        reported, never fatal to the run (FR-REL-05)."""
+        if self._graph is None:
+            return
+        from kb.application.use_cases.chunk_document import ChunkDocument
+        from kb.application.use_cases.extract_relations import ExtractRelations
+
+        texts = chunk_text(document.body)
+        ChunkDocument(self._graph).execute(entry.id, document)
+        if self._extractor is not None and vocabulary is not None and vocabulary.kinds:
+            ExtractRelations(self._store, self._graph, self._extractor).execute(
+                document, entry, vocabulary, chunks=texts
+            )

@@ -38,6 +38,7 @@ from kb.application.use_cases.schedule import Job, JobKind, ScheduleState, due
 from kb.application.use_cases.sync_source import Mode
 from kb.config import process_environment
 from kb.domain.content import ContentPolicy
+from kb.domain.graph import Vocabulary
 from kb.domain.runs import Trigger
 from kb.domain.visibility import SourceAccess
 from kb.sources_config import FORM_SOURCE_ID, ConfigError, SourcesConfig, load
@@ -427,6 +428,7 @@ class Scheduler:
             force=forced,
             checkpoint=checkpoint,
             content=config.content_policy_for(source_config),
+            vocabulary=config.vocabulary_for(source_config),
         )
         if report.checkpoint and not dry_run:
             # Only after the run returned: a checkpoint advanced past a failure
@@ -537,12 +539,21 @@ class Scheduler:
                     return config.content_policy_for(source)
             return ContentPolicy.off()
 
+        def resolve_vocabulary(source_id: str) -> Vocabulary | None:
+            # The form source carries no vocabulary: manual records hold
+            # their author's approved summary, not model claims (FR-REL-02).
+            for source in config.sources:
+                if source.id == source_id:
+                    return config.vocabulary_for(source)
+            return None
+
         return RefreshEntries(
             self._container.store,
             self._container.reconcile,  # the same funnel every mechanism uses
             resolve,
             self._container.clock,
             resolve_content=resolve_content,
+            resolve_vocabulary=resolve_vocabulary,
         )
 
     # -- requests from the console (FR-SCH-11) ------------------------------

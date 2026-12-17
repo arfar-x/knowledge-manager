@@ -8,6 +8,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { Loading } from './components/ui/Page';
 import { ToastProvider } from './components/ui/Toast';
 import { FormsView } from './features/forms/FormsView';
+import { GraphView } from './features/graph/GraphView';
 import { IssuesView } from './features/issues/IssuesView';
 import { OverviewView } from './features/overview/OverviewView';
 import { RunsView } from './features/runs/RunsView';
@@ -63,6 +64,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         {current === 'forms' && <FormsView param={route.param} onNavigate={navigate} />}
         {current === 'schedules' && <SchedulesView onNavigate={navigate} />}
         {current === 'reports' && <RunsView openRunId={runId} onOpenRun={openRun} onCloseRun={() => navigate('reports')} />}
+        {current === 'graph' && <GraphView param={route.param} onNavigate={navigate} />}
         {current === 'issues' && <IssuesView onOpenRun={openRun} onWriteRecord={(query) => navigate('forms', `new:${query}`)} />}
       </main>
       {triggerSync.open ? (

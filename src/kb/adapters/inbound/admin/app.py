@@ -51,7 +51,7 @@ from kb.application.use_cases.request_sync import InvalidRequest, RequestSync
 from kb.application.use_cases.schedule import ScheduleState, next_due
 from kb.config import AdminSettings
 from kb.domain.content import DEFAULT_RAW_CONTENT_MAX_BYTES
-from kb.domain.entry import EntryType
+from kb.domain.entry import EntryType, fetch_hint_for
 from kb.domain.identity import entry_id_for
 from kb.domain.runs import RunStatus
 from kb.domain.visibility import Caller
@@ -89,6 +89,11 @@ class AdminServices:
     get_entry: Any = None
     #: `ConsoleSSO` (FR-AUTH-09); None when the console opens with the token.
     sso: Any = None
+    #: The derived graph layer, read-only (specs/009-knowledge-graph): the
+    #: console's role cannot write it, and the routes here are all GET.
+    graph: Any = None
+    #: `RelatedContext`, called with the operator's scope (FR-GRV-03).
+    related: Any = None
     extras: dict[str, Any] = field(default_factory=dict)
 
 
@@ -593,6 +598,98 @@ def build_app(
             raise InvalidRequest("limit must be a number") from exc
         return _json({"gaps": services.store.top_misses(limit=limit)})
 
+    # -- the graph view (specs/009-knowledge-graph) ---------------------------
+    # Read-only by design (FR-GRV-04): every route is a GET, the console's
+    # database role cannot write the graph tables, and there is no route that
+    # returns the whole graph -- overview first, details on demand (D-9).
+    # Corrections are made in the source documents and arrive at next sync.
+
+    def _graph_or_503() -> Response | None:
+        if services.graph is None:
+            return _error(503, "graph_unavailable", "the graph layer is not wired")
+        return None
+
+    async def graph_top(request: Request) -> Response:
+        unavailable = _graph_or_503()
+        if unavailable is not None:
+            return unavailable
+        try:
+            limit = max(1, min(int(request.query_params.get("limit", 20)), 100))
+        except ValueError as exc:
+            raise InvalidRequest("limit must be a number") from exc
+        nodes = services.graph.top_nodes(limit=limit)
+        return _json(
+            {
+                "nodes": [
+                    {"entry_id": n.entry_id, "title": dict(n.title), "degree": n.degree}
+                    for n in nodes
+                ]
+            }
+        )
+
+    async def graph_node(request: Request) -> Response:
+        unavailable = _graph_or_503()
+        if unavailable is not None:
+            return unavailable
+        entry_id = request.path_params["entry_id"]
+        # The console sees every source (FR-GRV-03): the RBAC filtering of
+        # FR-CHK-06/FR-REL-06 governs the model-facing doors, not this one.
+        entry = services.store.get(entry_id)
+        if entry is None or entry.deleted_at is not None:
+            return _error(404, "not_found", f"no entry with id {entry_id!r}")
+        counts = services.graph.node_counts(entry_id)
+        return _json(
+            {
+                "entry": entry.model_dump(mode="json"),
+                "counts": {"chunks": counts.chunks, "edges": counts.edges} if counts else None,
+                "fetch": fetch_hint_for(
+                    entry.id, entry.location,
+                    has_content=entry_id in services.store.content_ids([entry_id]),
+                ),
+            }
+        )
+
+    async def graph_relations(request: Request) -> Response:
+        unavailable = _graph_or_503()
+        if unavailable is not None:
+            return unavailable
+        entry_id = request.path_params["entry_id"]
+        kinds = request.query_params.get("kinds")
+        try:
+            limit = int(request.query_params.get("limit", 20))
+        except ValueError as exc:
+            raise InvalidRequest("limit must be a number") from exc
+        view = services.related.execute(
+            entry_id,
+            kinds=[k for k in (kinds or "").split(",") if k] or None,
+            limit=limit,
+            caller=Caller.operator_tool(),
+        )
+        if view is None:
+            return _error(404, "not_found", f"no entry with id {entry_id!r}")
+        return _json(
+            {
+                "entry": view.entry,
+                "fetch": view.fetch,
+                "neighbors": [n.model_dump(mode="json") for n in view.neighbors],
+                "chunks": [dict(c) for c in view.chunks],
+            }
+        )
+
+    async def graph_chunks(request: Request) -> Response:
+        unavailable = _graph_or_503()
+        if unavailable is not None:
+            return unavailable
+        entry_id = request.path_params["entry_id"]
+        try:
+            limit = max(1, min(int(request.query_params.get("limit", 100)), 500))
+        except ValueError as exc:
+            raise InvalidRequest("limit must be a number") from exc
+        chunks = services.graph.chunks_of(entry_id, limit=limit)
+        return _json(
+            {"chunks": [{"position": c.position, "text": c.text} for c in chunks]}
+        )
+
     async def check(_: Request) -> Response:
         """`kb check`'s question, asked of the same things the console depends on."""
         report: dict[str, Any] = {"ready": True, "checks": {}}
@@ -888,6 +985,10 @@ def build_app(
         Route("/api/runs/{run_id}", api(run_get)),
         Route("/api/issues", api(issues)),
         Route("/api/gaps", api(gaps)),
+        Route("/api/graph/top", api(graph_top)),
+        Route("/api/graph/nodes/{entry_id}", api(graph_node)),
+        Route("/api/graph/nodes/{entry_id}/relations", api(graph_relations)),
+        Route("/api/graph/nodes/{entry_id}/chunks", api(graph_chunks)),
         Route("/api/check", api(check), methods=["POST"]),
         Route("/api/sync", api(sync_create), methods=["POST"]),
         Route("/api/sync/requests", api(sync_requests)),

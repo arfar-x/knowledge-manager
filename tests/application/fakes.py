@@ -13,7 +13,9 @@ from datetime import datetime
 from typing import Iterable, Iterator, Mapping, Sequence
 
 from kb.application.ports.entry_store import ContentSlice
+from kb.application.ports.extractor import ExtractionDraft
 from kb.application.ports.form_records import FormRecord
+from kb.application.ports.graph_store import Neighbor, NodeCounts, RebuildReport, TopNode
 from kb.application.ports.heartbeat import Heartbeat
 from kb.application.ports.knowledge_source import SourceDocument
 from kb.application.ports.run_log import RunRecord, RunStats
@@ -21,6 +23,7 @@ from kb.application.ports.sync_queue import RequestStatus, SyncRequest
 from kb.application.ports.summarizer import SummaryDraft
 from kb.domain.content import RawContent
 from kb.domain.entry import Entry, EntryType
+from kb.domain.graph import Chunk, Edge, Extraction
 from kb.domain.merge import Override
 from kb.domain.runs import INTERRUPTED, RunStatus, Trigger, final_status
 from kb.domain.text import normalize, normalize_all
@@ -252,6 +255,166 @@ class FakeSummarizer:
             summary={"en": document.body[:120]},
             keywords=tuple(normalize(document.title).split()[:5]),
         )
+
+
+class FakeGraphStore:
+    """The derived graph layer in memory, keyed the way the tables are.
+
+    Visibility is not copied here: neighbors consult the entry store, the
+    same single source of truth the SQL joins against, so a chunk or an
+    edge is visible exactly when its entry's source is (FR-CHK-06).
+    """
+
+    def __init__(self, entries: "FakeEntryStore") -> None:
+        self._entries = entries
+        self.chunks: dict[str, tuple[Chunk, ...]] = {}
+        self.edges: list[Edge] = []
+        self.extractions: dict[tuple[str, str, str], Extraction] = {}
+
+    # -- write side ----------------------------------------------------------
+    def put_chunks(self, entry_id: str, chunks) -> None:  # noqa: ANN001 - port shape
+        if chunks:
+            self.chunks[entry_id] = tuple(chunks)
+        else:
+            self.chunks.pop(entry_id, None)
+
+    def put_edges(self, prov_entry_id: str, edges) -> None:  # noqa: ANN001
+        self.edges = [e for e in self.edges if e.prov_entry_id != prov_entry_id]
+        self.edges.extend(edges)
+
+    def drop_entry_graph(self, entry_ids) -> int:  # noqa: ANN001
+        ids = set(entry_ids)
+        had = bool(
+            (ids & set(self.chunks))
+            or any(e.subject_entry_id in ids or e.object_entry_id in ids or e.prov_entry_id in ids for e in self.edges)
+            or any(k[0] in ids for k in self.extractions)
+        )
+        self.edges = [
+            e for e in self.edges
+            if e.subject_entry_id not in ids and e.object_entry_id not in ids and e.prov_entry_id not in ids
+        ]
+        for entry_id in ids:
+            self.chunks.pop(entry_id, None)
+        for key in [k for k in self.extractions if k[0] in ids]:
+            del self.extractions[key]
+        return int(had)
+
+    def put_extraction(self, extraction: Extraction) -> None:
+        self.extractions[(extraction.entry_id, extraction.content_hash, extraction.vocab_version)] = extraction
+
+    def get_extraction(self, entry_id: str, content_hash: str, vocab_version: str):
+        return self.extractions.get((entry_id, content_hash, vocab_version))
+
+    def prune_stale_extractions(self, entry_id: str, *, content_hash: str, vocab_version: str) -> int:
+        stale = [
+            key for key in self.extractions
+            if key[0] == entry_id and (key[1] != content_hash or key[2] != vocab_version)
+        ]
+        for key in stale:
+            del self.extractions[key]
+        return len(stale)
+
+    # -- read side -----------------------------------------------------------
+    def _visible_entry(self, entry_id: str, caller) -> Entry | None:  # noqa: ANN001
+        entry = self._entries.get(entry_id)
+        if entry is None or entry.deleted_at is not None:
+            return None
+        return entry if self._entries._visible(entry, caller) else None
+
+    def top_nodes(self, *, limit: int):
+        degrees: dict[str, int] = {}
+        for edge in self.edges:
+            for entry_id in (edge.subject_entry_id, edge.object_entry_id):
+                if self._entries.get(entry_id) and self._entries.get(entry_id).deleted_at is None:
+                    degrees[entry_id] = degrees.get(entry_id, 0) + 1
+        ranked = sorted(degrees.items(), key=lambda pair: (-pair[1], pair[0]))
+        return tuple(
+            TopNode(
+                entry_id=entry_id,
+                title=dict(self._entries.entries[entry_id].title),
+                degree=degree,
+            )
+            for entry_id, degree in ranked[:limit]
+        )
+
+    def neighbors(self, entry_id: str, *, kinds=None, limit: int, caller):  # noqa: ANN001
+        found: list[Neighbor] = []
+        for edge in sorted(self.edges, key=lambda e: (e.kind, e.subject_entry_id, e.object_entry_id)):
+            if kinds and edge.kind not in kinds:
+                continue
+            if edge.subject_entry_id == entry_id:
+                direction, other = "out", edge.object_entry_id
+            elif edge.object_entry_id == entry_id:
+                direction, other = "in", edge.subject_entry_id
+            else:
+                continue
+            # Both endpoints visible, or the edge does not exist for this
+            # caller (FR-REL-06); a deleted endpoint's edge is never served.
+            if self._visible_entry(edge.subject_entry_id, caller) is None:
+                continue
+            if self._visible_entry(other, caller) is None:
+                continue
+            found.append(Neighbor(edge=edge, direction=direction, other_entry_id=other))
+            if len(found) >= limit:
+                break
+        return tuple(found)
+
+    def chunks_of(self, entry_id: str, *, limit: int):
+        return tuple(self.chunks.get(entry_id, ()))[:limit]
+
+    def node_counts(self, entry_id: str):
+        if self._entries.get(entry_id) is None:
+            return None
+        touching = sum(
+            1 for e in self.edges if entry_id in (e.subject_entry_id, e.object_entry_id)
+        )
+        return NodeCounts(chunks=len(self.chunks.get(entry_id, ())), edges=touching)
+
+    def rebuild_all(self) -> RebuildReport:
+        entries = skipped = edges = 0
+        seen: set[tuple] = set()
+        rebuilt: list[Edge] = []
+        for (entry_id, content_hash, _vocab), extraction in self.extractions.items():
+            entry = self._entries.get(entry_id)
+            if entry is None or entry.deleted_at is not None or entry.content_hash != content_hash:
+                skipped += 1
+                continue
+            entries += 1
+            for edge in extraction.triples:
+                key = (edge.kind, edge.subject_entry_id, edge.object_entry_id,
+                       edge.prov_entry_id, edge.prov_position)
+                if key in seen:
+                    continue
+                seen.add(key)
+                rebuilt.append(edge)
+        self.edges = rebuilt
+        return RebuildReport(entries=entries, edges=len(rebuilt), skipped=skipped)
+
+
+class FakeRelationExtractor:
+    """Programmed per document, counting calls -- the same contract
+    `FakeSummarizer` keeps for the summarizer. `errors` names the documents
+    it fails on, so one bad document can be proven not to poison the run."""
+
+    def __init__(
+        self,
+        drafts: dict[str, ExtractionDraft] | None = None,
+        *,
+        error: str | None = None,
+        errors_on: set[str] | None = None,
+    ) -> None:
+        self.calls: list[str] = []
+        self._drafts = drafts or {}
+        self._error = error
+        self._errors_on = errors_on or set()
+
+    def extract(self, document: SourceDocument, vocabulary, *, chunks=()):  # noqa: ANN001, ANN002
+        self.calls.append(document.external_id)
+        if self._error or document.external_id in self._errors_on:
+            raise RuntimeError(self._error or "endpoint said no")
+        if document.external_id in self._drafts:
+            return self._drafts[document.external_id]
+        return ExtractionDraft()
 
 
 class FakeKnowledgeSource:

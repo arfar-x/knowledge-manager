@@ -1,7 +1,7 @@
 # Agent instructions: Knowledge Manager (`kb`)
 
-A knowledge catalog served over MCP: what knowledge exists in an organization and
-where it lives. [`README.md`](README.md) covers running it.
+A knowledge platform served over MCP: a searchable catalog of what knowledge
+exists in an organization, and a derived graph of how it relates. [`README.md`](README.md) covers running it.
 
 **The specs under [`specs/`](specs/) are the source of truth for behavior**, and
 [`.specify/memory/constitution.md`](.specify/memory/constitution.md) governs how

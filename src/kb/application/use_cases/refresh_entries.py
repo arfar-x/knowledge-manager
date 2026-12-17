@@ -20,6 +20,7 @@ from kb.application.ports.entry_store import EntryStore
 from kb.application.ports.knowledge_source import KnowledgeSource
 from kb.application.use_cases.reconcile_document import Action, ReconcileDocument
 from kb.domain.content import ContentPolicy
+from kb.domain.graph import Vocabulary
 
 #: source id -> a live source, built only when one is actually needed. A
 #: catalog with ten sources must not construct ten HTTP clients to refresh one
@@ -29,6 +30,10 @@ SourceResolver = Callable[[str], KnowledgeSource | None]
 #: source id -> whether that source keeps its documents' text. A refreshed
 #: document must leave the same text behind that a sync would (FR-CNT-02).
 ContentPolicyResolver = Callable[[str], ContentPolicy]
+
+#: source id -> the source's relation vocabulary, so a refreshed document
+#: leaves the same graph layer behind that a sync would (FR-REL-01).
+VocabularyResolver = Callable[[str], Vocabulary | None]
 
 
 class RefreshReport(BaseModel):
@@ -51,12 +56,14 @@ class RefreshEntries:
         resolve_source: SourceResolver,
         clock: Clock,
         resolve_content: ContentPolicyResolver | None = None,
+        resolve_vocabulary: VocabularyResolver | None = None,
     ) -> None:
         self._store = store
         self._reconcile = reconcile
         self._resolve_source = resolve_source
         self._clock = clock
         self._resolve_content = resolve_content or (lambda _source_id: ContentPolicy.off())
+        self._resolve_vocabulary = resolve_vocabulary or (lambda _source_id: None)
 
     def execute(self, *, limit: int = 20) -> RefreshReport:
         entry_ids = self._store.take_refresh_batch(limit=limit)
@@ -113,4 +120,6 @@ class RefreshEntries:
         if document is None:
             return None
         policy = self._resolve_content(entry.source_id)
-        return self._reconcile.execute(document, content=policy).action
+        return self._reconcile.execute(
+            document, content=policy, vocabulary=self._resolve_vocabulary(entry.source_id)
+        ).action

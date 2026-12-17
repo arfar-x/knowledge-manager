@@ -1,7 +1,9 @@
-"""The MCP front door: two read-only tools over HTTP.
+"""The MCP front door: read-only tools over HTTP.
 
 `kb_search` finds which documents answer a question; `kb_get` reads one entry
-(and, for sources that keep it, the document's text). Both return a structured
+(and, for sources that keep it, the document's text); `kb_entity` answers
+"what is X?" from stored data alone; `kb_related` returns one entry's typed
+relations as bounded context. All return a structured
 error instead of raising: a client that gets `{"error": {...}}` can tell its user
 the catalog is unavailable and carry on, where an exception would fail the whole
 turn over a search that was only ever meant to add context.
@@ -43,6 +45,11 @@ Every search carries the question twice: as the user wrote it (`queries`) and
 rewritten in the catalog's language (`catalog_queries`, required). Documents are
 catalogued only in that language, so a question that reaches the catalog in
 another one finds nothing; the rankings of both are combined.
+
+The graph tools may be the first call: `kb_entity` answers "what is X?" from
+stored data, and `kb_related` returns one entry's typed relations. The doors
+are independent -- a graph miss never requires a search, and a search never
+requires a graph call.
 """
 
 
@@ -98,6 +105,31 @@ and you need more, call again with `offset` set to it. If `content.truncated`
 is true the catalog holds only the start of the document -- say so, and give
 the entry's `location.url` for the rest. When `content` is null, read the
 document with the tool named in `fetch`, or point the user to `location.url`.
+"""
+
+ENTITY_DESCRIPTION = """\
+Ask about one thing -- a project, system, product, topic or term -- and get
+what the catalog holds about it, from stored data alone.
+
+Returns one entity hub: the resolved name, the other names the thing answers
+to (aliases), and facets of the entries describing it, grouped by source and
+owning team. Every facet entry carries a `fetch` field naming the call that
+reads the real document -- follow it before answering from a summary.
+
+Use this as the FIRST call when the question is about one named thing; it
+needs no search before it. A not-found result means the catalog does not
+know that name -- try `kb_search` with the question as the user phrased it.
+"""
+
+RELATED_DESCRIPTION = """\
+What relates to one entry: its typed relations, as bounded context.
+
+Returns the entry's neighbours -- each with its relation kind, direction,
+the entry whose text made the claim (provenance), and a `fetch` hint for
+the other side -- plus the entry's own positioned excerpts. Neighbours are
+claims extracted from documents during sync, never live facts: follow the
+fetch hint or `kb_get` to read the real document before relying on a claim.
+An edge appears only when both of its entries are visible to you.
 """
 
 
@@ -203,6 +235,85 @@ def build_app(
             "stale": view.stale,
             "hidden": view.hidden,
             "content": view.content.model_dump(mode="json") if view.content else None,
+        }
+
+    @app.tool(description=ENTITY_DESCRIPTION)
+    def kb_entity(name: str) -> dict[str, Any]:
+        """What the catalog holds about one thing, by name.
+
+        Args:
+            name: The thing to ask about -- a project, system, product,
+                topic or term, as the asker phrased it.
+
+        Returns the entity hub: resolved name, aliases, and facets of
+        entries grouped by source and owning team, each with its title and
+        the `fetch` call that reads the real document. A not-found result
+        means the catalog does not know the name; try `kb_search` with the
+        question as the user phrased it.
+        """
+        try:
+            hub = container.entity_hub.execute(name, caller=caller())
+        except Exception as exc:  # database down, connection dropped, ...
+            logger.exception("kb_entity failed")
+            return {"error": {"type": "catalog_unavailable", "message": str(exc).strip()}}
+        if hub is None:
+            return {
+                "error": {
+                    "type": "not_found",
+                    "message": (
+                        f"the catalog does not know {name!r}; try kb_search with the "
+                        "question as the user phrased it"
+                    ),
+                }
+            }
+        return {
+            "name": hub.name,
+            "normalized": hub.normalized,
+            "aliases": list(hub.aliases),
+            "entry_count": hub.entry_count,
+            "source_count": hub.source_count,
+            "facets": [
+                {
+                    "source_id": facet.source_id,
+                    "owner_team": facet.owner_team,
+                    "entries": [
+                        {"id": e.id, "title": dict(e.title), "fetch": e.fetch}
+                        for e in facet.entries
+                    ],
+                }
+                for facet in hub.facets
+            ],
+        }
+
+    @app.tool(description=RELATED_DESCRIPTION)
+    def kb_related(id: str, kinds: list[str] | None = None, limit: int | None = None) -> dict[str, Any]:
+        """What relates to one entry, as bounded context.
+
+        Args:
+            id: An entry id, as returned by `kb_search` or `kb_entity`.
+            kinds: Optional restriction to these relation kinds from the
+                configured vocabulary.
+            limit: Maximum number of neighbours; the store caps regardless.
+
+        Returns the entry, its neighbours (kind, direction, provenance and
+        a fetch hint for the other side) and its own positioned excerpts.
+        Neighbours are claims extracted from documents: read the real
+        document before relying on one.
+        """
+        try:
+            view = container.related.execute(
+                id, kinds=kinds, limit=limit, caller=caller()
+            )
+        except Exception as exc:
+            logger.exception("kb_related failed")
+            return {"error": {"type": "catalog_unavailable", "message": str(exc).strip()}}
+        if view is None:
+            return {"error": {"type": "not_found", "message": f"no entry with id {id!r}"}}
+        return {
+            "entry": view.entry,
+            "fetch": view.fetch,
+            "neighbors": [n.model_dump(mode="json") for n in view.neighbors],
+            "chunks": [dict(c) for c in view.chunks],
         }
 
     return app

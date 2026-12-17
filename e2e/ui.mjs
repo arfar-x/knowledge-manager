@@ -207,6 +207,19 @@ const phases = {
     await shot('05-reports');
   },
 
+  async graph() {
+    await signIn();
+    await go('Graph');
+    await page.waitForSelector('button:has-text("Onboarding guide")', { timeout: 20000 });
+    await page.click('button:has-text("Onboarding guide")');
+    await page.waitForSelector('text=1 relations');
+    // The SVG tooltip carries the same text; the list row is the visible one.
+    await page.waitForSelector('li:has-text("→ related_to")');
+    await page.waitForSelector('text=— from eng-wiki:102');
+    await shot('06-graph');
+    expect(true, 'the Graph view opens a node and shows its relation with provenance');
+  },
+
   async issues() {
     // arg: text that must be on the Issues screen
     await signIn();

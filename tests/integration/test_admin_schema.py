@@ -91,6 +91,19 @@ def test_the_console_may_queue_and_cancel_but_not_rewrite_a_request(admin, store
     assert _refused(admin, "DELETE FROM sync_request")
 
 
+# Covers: FR-GRV-04
+def test_the_console_reads_but_cannot_write_the_graph(admin, store):
+    # The graph is derived: only the sync funnel writes it, through the
+    # owner. The console's view is read-only at the database level too --
+    # whatever the web code does or fails to do.
+    for table in ("graph_chunk", "graph_edge", "graph_extraction"):
+        admin.execute(f"SELECT count(*) FROM {table}").fetchone()
+        assert _refused(admin, f"DELETE FROM {table}")
+    assert _refused(admin, "UPDATE graph_edge SET kind = 'x'")
+    assert _refused(admin, "UPDATE graph_chunk SET text = 'x'")
+    assert _refused(admin, "INSERT INTO graph_extraction (entry_id, content_hash, vocab_version, triples, model) VALUES ('x', 'h', 'v', '[]', 'm')")
+
+
 # The schema half of FR-SCH-08; the behavior is claimed in tests/adapters/test_scheduler.py.
 def test_a_sync_run_row_can_exist_before_it_has_finished(store):
     with store._connection.cursor() as cursor:

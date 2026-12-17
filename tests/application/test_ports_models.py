@@ -82,3 +82,37 @@ def test_the_fake_for_manual_records_satisfies_its_port():
     from tests.application.fakes import FakeFormRecords
 
     assert isinstance(FakeFormRecords(), FormRecords)
+
+
+def test_the_fakes_for_the_graph_layer_satisfy_their_ports():
+    # Covers: NFR-ARC-04, NFR-GRP-03
+    from kb.application.ports.extractor import RelationExtractor
+    from kb.application.ports.graph_store import GraphStore
+    from tests.application.fakes import FakeGraphStore, FakeRelationExtractor
+
+    entries = FakeEntryStore()
+    assert isinstance(FakeGraphStore(entries), GraphStore)
+    assert isinstance(FakeRelationExtractor(), RelationExtractor)
+
+
+def test_the_graph_introduces_no_embeddings_or_vector_store():
+    # Covers: NFR-GRP-05
+    # Structural retrieval only: no embeddings service, no vector store --
+    # constraint C1. The word appears nowhere in the graph code.
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parent.parent.parent / "src" / "kb"
+    graph_files = [
+        src / "domain" / "graph.py",
+        src / "application" / "ports" / "graph_store.py",
+        src / "application" / "ports" / "extractor.py",
+        src / "application" / "use_cases" / "entity_hub.py",
+        src / "application" / "use_cases" / "extract_relations.py",
+        src / "application" / "use_cases" / "related_context.py",
+        src / "application" / "use_cases" / "chunk_document.py",
+        src / "adapters" / "outbound" / "postgres_graph.py",
+    ]
+    for path in graph_files:
+        text = path.read_text().lower()
+        assert "embedding" not in text, path
+        assert "vector" not in text, path

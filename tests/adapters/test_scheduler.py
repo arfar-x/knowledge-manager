@@ -19,6 +19,7 @@ from kb.application.use_cases.schedule import JobKind
 from kb.application.use_cases.sync_source import SyncSource
 from kb.application.ports.knowledge_source import SourceDocument
 from kb.domain.entry import EntryType, Location
+from kb.domain.graph import Vocabulary
 from kb.application.ports.sync_queue import RequestKind, RequestStatus, SyncRequest
 from kb.domain.runs import INTERRUPTED, RunStatus, Trigger
 from tests.application.fakes import (
@@ -99,6 +100,60 @@ def test_a_tick_runs_what_is_due_and_nothing_else(wired):
 
     assert [job.kind for job in jobs] == [JobKind.INCREMENTAL]
     assert len(store.entries) == 1
+
+
+def test_a_scheduled_sync_hands_the_source_vocabulary_to_the_funnel(wired):
+    # Covers: FR-REL-01
+    # The vocabulary travels with the source config; without it a source
+    # that configured one would still extract nothing.
+    container, _, scheduler, path = wired
+    path.write_text(
+        CONFIG.replace(
+            "spaces: [ENG]",
+            "spaces: [ENG]\n    graph: {kinds: [depends_on], entity_types: [system]}",
+        ),
+        encoding="utf-8",
+    )
+    real_execute = container.sync.execute
+    seen: dict = {}
+
+    def recording(*args, **kwargs):
+        seen.update(kwargs)
+        return real_execute(*args, **kwargs)
+
+    container.sync.execute = recording
+    scheduler.tick(NOON)
+
+    assert seen["vocabulary"] == Vocabulary(kinds=("depends_on",), entity_types=("system",))
+
+
+def test_a_lazy_refresh_carries_the_source_vocabulary(wired):
+    # Covers: FR-REL-01
+    # A refresh is a sync of one document: it must leave the same graph
+    # layer behind that a scheduled sync would.
+    container, store, scheduler, path = wired
+    path.write_text(
+        CONFIG.replace("lazy_refresh: { enabled: false }", "lazy_refresh: { enabled: true, every: 5m }")
+              .replace(
+            "spaces: [ENG]",
+            "spaces: [ENG]\n    graph: {kinds: [depends_on], entity_types: [system]}",
+        ),
+        encoding="utf-8",
+    )
+    scheduler.tick(NOON)  # sync the document first, so the refresh has an entry
+    store.queue_refresh("confluence-eng:1", at=NOON)
+
+    real_execute = container.reconcile.execute
+    seen: dict = {}
+
+    def recording(doc, **kwargs):
+        seen.update(kwargs)
+        return real_execute(doc, **kwargs)
+
+    container.reconcile.execute = recording
+    scheduler.tick(NOON + timedelta(minutes=5))
+
+    assert seen["vocabulary"] == Vocabulary(kinds=("depends_on",), entity_types=("system",))
 
 
 def test_a_job_is_not_repeated_until_its_cadence_comes_round(wired):

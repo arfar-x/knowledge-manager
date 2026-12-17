@@ -3,7 +3,7 @@
 One script that starts the admin console, the scheduler and the MCP server as real
 processes against a throwaway Postgres database, drives the console in Chromium,
 and checks what a browser cannot: the database, the sources file, and what an
-agent gets back from `kb_search` / `kb_get`.
+agent gets back from `kb_search` / `kb_get` / `kb_entity` / `kb_related`.
 
 The database is the run's own: it starts a container and removes it afterwards,
 so a fresh checkout needs one command and no database of its own. Point
@@ -64,7 +64,7 @@ that may drop and recreate a database. The run then removes nothing.
 
 1. Sign-in and what is refused without it
 2. Adding a source from the console: the file, its comments and `${VAR}` placeholders, the revision history, the DB mirror
-3. Enabling it and keeping its text; the first sync starting by itself; dry run changes nothing; a full sync updates only what changed
+3. Enabling it and keeping its text; the first sync starting by itself; dry run changes nothing; a full sync updates only what changed. Then the graph: a vocabulary through the console's editor, edges extracted at sync with provenance, served through `kb_entity` / `kb_related` and the console's read-only Graph view
 4. What an agent sees, through `kb-mcp`: search, and `kb_get` paging a long document — and that the
    published listener refuses a request with no token, and one carrying only the trust headers
 5. The wiki changes: an incremental pass picks up edits but never concludes a page is gone; a full pass does

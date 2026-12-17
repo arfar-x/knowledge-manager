@@ -106,6 +106,16 @@ def build_parser() -> argparse.ArgumentParser:
              "configuration file if it is missing. Idempotent; run it on every upgrade.",
     )
     sub.add_parser("status", help="What the catalog contains, and whether it looks healthy.")
+
+    graph = sub.add_parser("graph", help="The derived graph layer.")
+    graph_sub = graph.add_subparsers(dest="graph_command", required=True)
+    graph_sub.add_parser(
+        "rebuild",
+        help="Recompute the edge layer from the extraction cache, in one transaction. "
+             "The ops path after a vocabulary or chunking change (D-8). Chunk rows "
+             "survive: they are the documents' own text and cannot be recomputed "
+             "without the sources -- sync a source to refresh them.",
+    )
     return parser
 
 
@@ -227,6 +237,20 @@ def _dispatch(args: argparse.Namespace, container: Any) -> dict[str, Any]:
 
     if args.command == "status":
         return container.store.status()
+
+    if args.command == "graph":
+        if container.graph is None:  # pragma: no cover -- build() always wires it
+            raise _Reportable("unavailable", "the graph layer is not wired")
+        if args.graph_command == "rebuild":
+            report = container.graph.rebuild_all()
+            return {
+                "rebuilt": {
+                    "entries": report.entries,
+                    "edges": report.edges,
+                    "skipped": report.skipped,
+                }
+            }
+        raise _Reportable("unknown_command", f"no such graph command: {args.graph_command!r}")
 
     raise _Reportable("unknown_command", f"no such command: {args.command!r}")
 
@@ -467,6 +491,7 @@ def _sources_command(args: argparse.Namespace, container: Any) -> dict[str, Any]
             checkpoint=checkpoint,
             on_progress=report_progress,
             content=config.content_policy_for(source_config),
+            vocabulary=config.vocabulary_for(source_config),
         )
     except Exception as exc:  # the source is unreachable, auth failed, ...
         recorder.end(run_id, error=str(exc).strip() or type(exc).__name__)

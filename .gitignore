@@ -17,10 +17,12 @@ __pycache__/
 build/
 dist/
 .pytest_cache/
+.coverage
 
 # Node: the admin console (frontend/) and the e2e runner
 node_modules/
 *.tsbuildinfo
+coverage/
 
 # Editors and OS junk
 *.swp

@@ -14,10 +14,13 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from kb.adapters.inbound.mcp_server import INSTRUCTIONS, build_app
+from kb.application.use_cases.entity_hub import EntityHub
 from kb.application.use_cases.get_entry import GetEntry
+from kb.application.use_cases.related_context import RelatedContext
 from kb.application.use_cases.search_catalog import SearchCatalog
 from kb.domain.entry import Entry, EntryType, Location
-from tests.application.fakes import FakeClock, FakeEntryStore
+from kb.domain.graph import Chunk, Edge
+from tests.application.fakes import FakeClock, FakeEntryStore, FakeGraphStore
 
 NOW = datetime(2026, 9, 24, 12, 0, tzinfo=timezone.utc)
 
@@ -40,6 +43,9 @@ class StubContainer:
         self.store = store
         self.search = SearchCatalog(store, clock)
         self.get_entry = GetEntry(store, clock)
+        self.graph = FakeGraphStore(store)
+        self.entity_hub = EntityHub(store)
+        self.related = RelatedContext(store, self.graph)
 
 
 @pytest.fixture()
@@ -54,16 +60,18 @@ def tools(app):
     return {tool.name: tool for tool in asyncio.run(app.list_tools())}
 
 
-def call(app, name, **arguments):
+def call(app, tool_name, **arguments):
     """Invoke a tool the way a client would, and hand back its payload."""
-    tool = asyncio.run(app.get_tool(name))
+    tool = asyncio.run(app.get_tool(tool_name))
     return asyncio.run(tool.run(arguments)).structured_content
 
 
-def test_exactly_two_read_only_tools_are_exposed(tools):
+def test_exactly_four_read_only_tools_are_exposed(tools):
     # Covers: FR-MCP-01
-    # Anything that writes belongs to the operator CLI, not to a model.
-    assert set(tools) == {"kb_search", "kb_get"}
+    # Anything that writes belongs to the operator CLI, not to a model. The
+    # two graph tools amend capability 003's "exactly two" (D-6, recorded in
+    # specs/003-front-doors/spec.md in the same change).
+    assert set(tools) == {"kb_search", "kb_get", "kb_entity", "kb_related"}
 
 
 def test_the_tool_schemas_tell_a_model_how_to_call_them(tools):
@@ -204,3 +212,87 @@ def test_the_description_names_the_catalogs_languages():
     persian_catalog = build_app(StubContainer(store), ("en", "fa"))
     search = {t.name: t for t in asyncio.run(persian_catalog.list_tools())}["kb_search"]
     assert "en and fa" in search.description
+
+
+# -- the graph tools (specs/009-knowledge-graph, D-6) --------------------------
+
+
+def test_the_graph_tools_schemas_tell_a_model_how_to_call_them(tools):
+    # Covers: FR-MCP-02
+    entity = tools["kb_entity"]
+    assert set(entity.parameters["properties"]) == {"name"}
+    assert entity.parameters["required"] == ["name"]
+    related = tools["kb_related"]
+    assert set(related.parameters["properties"]) == {"id", "kinds", "limit"}
+    assert related.parameters["required"] == ["id"]
+    # The descriptions carry what the docstrings cannot: when to call first,
+    # and that neighbours are claims to verify, not live facts.
+    assert "FIRST call" in entity.description
+    assert "kb_search" in entity.description  # the not-found way out
+    assert "before relying on a claim" in related.description
+
+
+def test_kb_entity_returns_one_hub_with_the_next_call_to_make(app):
+    # Covers: FR-GRP-01, FR-GRP-02
+    payload = call(app, "kb_entity", **{"name": "refund"})
+    assert payload["normalized"] == "refund"
+    assert payload["source_count"] == 1
+    facet = payload["facets"][0]
+    assert facet["source_id"] == "confluence-eng"
+    entry = facet["entries"][0]
+    assert entry["id"] == REFUNDS.id
+    assert entry["fetch"] == {"tool": "confluence_get_page", "args": {"page_id": "1"}}
+
+
+def test_kb_entity_not_found_is_indistinguishable_from_a_miss(app):
+    # Covers: FR-GRP-05
+    payload = call(app, "kb_entity", **{"name": "no such thing anywhere"})
+    assert payload["error"]["type"] == "not_found"
+    assert "kb_search" in payload["error"]["message"]
+
+
+def test_kb_related_returns_neighbors_with_provenance_and_fetch_hints():
+    # Covers: FR-REL-06, FR-CHK-03
+    store = FakeEntryStore()
+    store.upsert(REFUNDS)
+    ledger = Entry(
+        id="confluence-eng:2",
+        type=EntryType.DOC,
+        title={"en": "Refund ledger"},
+        location=Location(kind="confluence", ref={"page_id": "2"}, url="https://wiki/2"),
+        source_id="confluence-eng",
+        last_seen_at=NOW,
+    )
+    store.upsert(ledger)
+    container = StubContainer(store)
+    container.graph.put_edges(
+        REFUNDS.id,
+        (
+            Edge(
+                kind="depends_on",
+                subject_entry_id=REFUNDS.id,
+                object_entry_id=ledger.id,
+                prov_entry_id=REFUNDS.id,
+                prov_position=1,
+            ),
+        ),
+    )
+    container.graph.put_chunks(
+        REFUNDS.id, (Chunk(entry_id=REFUNDS.id, position=1, text="Retries run three times."),)
+    )
+    app = build_app(container)
+
+    payload = call(app, "kb_related", id=REFUNDS.id)
+    assert payload["entry"]["id"] == REFUNDS.id
+    (neighbor,) = payload["neighbors"]
+    assert neighbor["kind"] == "depends_on"
+    assert neighbor["direction"] == "out"
+    assert neighbor["other"]["id"] == ledger.id
+    assert neighbor["other"]["fetch"] == {"tool": "confluence_get_page", "args": {"page_id": "2"}}
+    assert neighbor["prov_entry_id"] == REFUNDS.id
+    assert neighbor["prov_position"] == 1
+    # The claim in its own words -- an excerpt, not the whole document.
+    assert neighbor["prov_excerpt"] == "Retries run three times."
+    assert payload["chunks"] == [{"position": 1, "text": "Retries run three times."}]
+
+    assert call(app, "kb_related", id="nope")["error"]["type"] == "not_found"

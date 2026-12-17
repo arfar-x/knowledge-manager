@@ -18,7 +18,7 @@ from kb.application.use_cases.search_catalog import SearchCatalog
 from kb.config import Settings
 from kb.domain.entry import Entry, EntryType, Location
 from kb.domain.merge import Override
-from tests.application.fakes import FakeClock, FakeEntryStore
+from tests.application.fakes import FakeClock, FakeEntryStore, FakeGraphStore
 
 NOW = datetime(2026, 9, 24, 12, 0, tzinfo=timezone.utc)
 
@@ -45,6 +45,7 @@ class FakeContainer:
         self.store = store
         self.search = SearchCatalog(store, clock)
         self.get_entry = GetEntry(store, clock)
+        self.graph = FakeGraphStore(store)
         self.closed = False
 
     def close(self) -> None:
@@ -382,3 +383,67 @@ def test_a_cli_sync_that_fails_is_recorded_with_its_error(wired, capsys, monkeyp
     assert payload["error"]["type"] == "source_unavailable"
     [recorded] = wired.runs.runs
     assert recorded.status is RunStatus.ERROR and recorded.error == "wiki is down"
+
+
+def test_a_cli_sync_hands_the_source_vocabulary_to_the_funnel(wired, capsys, monkeypatch, tmp_path):
+    # Covers: FR-REL-01
+    # The vocabulary travels with the source config into the sync; without
+    # this the extractor is never run for a source that configured one.
+    from kb.domain.graph import Vocabulary
+
+    _syncing(wired, monkeypatch, tmp_path, [_page()])
+    (tmp_path / "kb-sources.yaml").write_text(
+        "approved: true\nsources:\n  - {id: confluence-eng, kind: confluence, enabled: true,"
+        " spaces: [ENG], graph: {kinds: [depends_on], entity_types: [system]}}\n"
+    )
+    real_execute = wired.sync.execute
+    seen: dict = {}
+
+    def recording(*args, **kwargs):
+        seen.update(kwargs)
+        return real_execute(*args, **kwargs)
+
+    wired.sync.execute = recording
+    run(capsys, "sync", "--source", "confluence-eng")
+
+    assert seen["vocabulary"] == Vocabulary(kinds=("depends_on",), entity_types=("system",))
+
+
+def test_graph_rebuild_restores_the_edge_layer_and_reports_what_it_skipped(wired, capsys):
+    # Covers: FR-REL-04
+    from kb.domain.graph import Edge, Extraction
+
+    ledger = Entry(
+        id="confluence-eng:2",
+        type=EntryType.DOC,
+        title={"en": "Refund ledger"},
+        location=Location(kind="confluence", ref={"page_id": "2"}, url="https://wiki/2"),
+        source_id="confluence-eng",
+        content_hash="h1",
+        last_seen_at=NOW,
+    )
+    wired.store.upsert(ledger)
+    claim = Edge(
+        kind="depends_on",
+        subject_entry_id=ledger.id,
+        object_entry_id=REFUNDS.id,
+        prov_entry_id=ledger.id,
+        prov_position=1,
+    )
+    wired.graph.put_extraction(
+        Extraction(
+            entry_id=ledger.id, content_hash="h1", vocab_version="v1", triples=(claim,)
+        )
+    )
+    wired.graph.put_edges(ledger.id, ())  # the edge layer is wiped…
+
+    payload = run(capsys, "graph", "rebuild")
+
+    assert payload == {"rebuilt": {"entries": 1, "edges": 1, "skipped": 0}}
+    # …and comes back: the claim is served from the rebuilt edge.
+    from kb.domain.visibility import Caller
+
+    (neighbor,) = wired.graph.neighbors(
+        REFUNDS.id, limit=10, caller=Caller.operator_tool()
+    )
+    assert neighbor.edge == claim

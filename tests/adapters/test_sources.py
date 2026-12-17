@@ -15,9 +15,11 @@ import pytest
 
 from kb.adapters.outbound.confluence_source import ConfluenceKnowledgeSource, storage_to_text
 from kb.adapters.outbound.jira_source import JiraKnowledgeSource, adf_to_text
-from kb.adapters.outbound.llm_summarizer import LlmSummarizer
+from kb.adapters.outbound.llm_summarizer import LlmRelationExtractor, LlmSummarizer
+from kb.application.ports.extractor import RelationExtractor
 from kb.application.ports.knowledge_source import KnowledgeSource, SourceDocument
 from kb.domain.entry import EntryType, Location
+from kb.domain.graph import Vocabulary
 from kb.sources_config import ConfluenceSource, JiraSource
 
 
@@ -521,3 +523,90 @@ def test_a_refusal_with_a_key_sent_does_not_blame_the_missing_key():
     summarize, _ = summarizer([StubResponse(None, status_code=401)])
     result = summarize.check()
     assert result["ok"] is False and "hint" not in result
+
+
+# ------------------------------------------------------------- extractor
+VOCAB = Vocabulary(kinds=("depends_on", "owned_by"), entity_types=("system",))
+
+
+def extractor(responses: list[StubResponse]) -> tuple[LlmRelationExtractor, StubSession]:
+    session = StubSession(responses)
+    return (
+        LlmRelationExtractor(
+            base_url="https://llm.internal/v1",
+            model="a-model",
+            api_key="k",
+            session=session,
+        ),
+        session,
+    )
+
+
+TRIPLES = json.dumps({
+    "triples": [
+        {"kind": "depends_on", "subject": "Payment gateway", "object": "Refund ledger", "prov_position": 1},
+        {"kind": "owned_by", "subject": "Payment gateway", "object": "Payments team"},
+    ],
+})
+
+
+def test_the_extractor_states_triples_with_their_excerpt_number():
+    # Covers: FR-REL-01
+    ex, session = extractor([completion(TRIPLES)])
+
+    draft = ex.extract(source_document(), VOCAB, chunks=("The gateway runs payments.", "The ledger stores refunds."))
+
+    assert [(t.kind, t.subject, t.object) for t in draft.triples] == [
+        ("depends_on", "Payment gateway", "Refund ledger"),
+        ("owned_by", "Payment gateway", "Payments team"),
+    ]
+    assert draft.triples[0].prov_position == 1 and draft.triples[1].prov_position is None
+    assert draft.model == "a-model"
+    _, body = session.requests[0]
+    assert "depends_on, owned_by" in body["messages"][1]["content"]
+    assert "[1] The gateway runs payments." in body["messages"][1]["content"]
+
+
+def test_the_extractor_satisfies_the_port():
+    ex, _ = extractor([])
+    assert isinstance(ex, RelationExtractor)
+
+
+def test_one_malformed_claim_is_dropped_and_the_rest_stay():
+    # The draft is the model's raw claim list: a triple with the wrong shape
+    # is dropped, not allowed to take the whole document's extraction with it.
+    broken = json.dumps({"triples": [
+        {"kind": "depends_on", "subject": "Payment gateway", "object": "Refund ledger"},
+        {"kind": "depends_on"},
+        "not even a claim",
+    ]})
+    ex, _ = extractor([completion(broken)])
+
+    draft = ex.extract(source_document(), VOCAB, chunks=("Some text.",))
+
+    assert len(draft.triples) == 1
+
+
+def test_a_document_with_no_text_costs_no_model_call():
+    ex, session = extractor([])
+    empty = source_document().model_copy(update={"body": ""})
+
+    draft = ex.extract(empty, VOCAB)
+
+    assert draft.triples == () and session.requests == []
+
+
+def test_a_failed_call_raises_so_the_use_case_reports_it():
+    # Covers: FR-REL-05
+    # The summarizer swallows failures (an empty draft is a valid catalogue
+    # entry); extraction must not -- a cached emptiness would stand in for a
+    # call that never happened. The use case turns this into a reported,
+    # skipped failure.
+    ex, session = extractor([
+        StubResponse(None, status_code=500),
+        StubResponse(None, status_code=500),
+    ])
+
+    with pytest.raises(RuntimeError, match="extraction failed"):
+        ex.extract(source_document(), VOCAB, chunks=("Some text.",))
+    assert len(session.requests) == 2  # one retry, same request shape
