@@ -220,11 +220,19 @@ def test_the_checkout_runs_on_its_own():
         assert (ROOT / relative).exists(), f"{relative} is missing"
 
 
-#: Names of the project this module was extracted from, spelled in pieces so this
-#: file does not trip its own check.
-_PARENT_NAMES = ("agent" + "flow", "libre" + "chat", "agent" + "-skills", "key" + "cloak", "tele" + "gram")
+#: Names of the projects this module was extracted from: couplings, banned in
+#: every file. Spelled in pieces so this file does not trip its own check.
+_PARENT_NAMES = ("agent" + "flow", "libre" + "chat", "agent" + "-skills", "tele" + "gram")
 _TEXT_SUFFIXES = {".py", ".md", ".yaml", ".yml", ".toml", ".sql", ".example", ".ts", ".tsx", ".json", ".html", ".css", ".mjs", ""}
 _SKIPPED = {".git", ".venv", "node_modules", "dist", ".pytest_cache", "__pycache__", ".todo"}
+#: Identity-provider software kb documents. Naming one is documentation of a
+#: supported integration, not a coupling (NFR-CFG-05): it is allowed in
+#: operator material -- the docs, the provisioning scripts, their tests --
+#: and banned everywhere else, where kb must stay provider-agnostic.
+_PROVIDER_NAMES = ("keycloak",)
+#: Top-level directories whose job is walking an operator through a setup.
+#: Anything else defaults to banned, so a new directory cannot leak a name.
+_OPERATOR_DIRS = {"docs", "scripts", "tests"}
 
 
 def _skipped(path: Path) -> bool:
@@ -234,17 +242,22 @@ def _skipped(path: Path) -> bool:
 def test_nothing_in_the_repository_names_a_parent_project():
     # Covers: NFR-CFG-05
     # A standalone service knows nothing about what deploys it. This is a guard
-    # against the references creeping back in, not a style rule.
+    # against the references creeping back in, not a style rule. A documented
+    # identity provider is not a coupling, but only operator material may name
+    # one: service code, configuration and deployment files stay generic.
     offenders: list[str] = []
     for path in ROOT.rglob("*"):
         if not path.is_file() or _skipped(path):
             continue
         if path.name in {"uv.lock", "package-lock.json"} or path.suffix not in _TEXT_SUFFIXES:
             continue
+        rel = path.relative_to(ROOT)
         text = path.read_text(encoding="utf-8", errors="ignore").lower()
         hits = [name for name in _PARENT_NAMES if name in text]
+        if rel.parts[0] not in _OPERATOR_DIRS:
+            hits += [name for name in _PROVIDER_NAMES if name in text]
         if hits:
-            offenders.append(f"{path.relative_to(ROOT)}: {hits}")
+            offenders.append(f"{rel}: {hits}")
     assert not offenders, "\n".join(offenders)
 
 

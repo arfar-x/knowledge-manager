@@ -132,7 +132,11 @@ built from its own target.
 The repository is self-contained: compose services, schema, configuration
 template, operator guide and specs all live in it, and nothing in it names
 or depends on any project that deploys it. A deployment guard fails the
-build if a parent project's name or stack creeps in.
+build if a parent project's name or stack creeps in. The guard draws one
+line: the deployer's own projects are couplings, named nowhere; a supported
+identity provider is an integration, so operator material -- the docs, the
+provisioning scripts, their tests -- may name it, while service code,
+configuration templates and deployment files may not.
 
 **Why this priority**: The service handles credentials for whatever deploys
 it; a name in the repo is a coupling the guard exists to prevent.
@@ -186,7 +190,7 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered.
 | NFR-CFG-02 | `.env.example` MUST document every variable the code reads that compose and the Dockerfile do not set themselves. | done |
 | NFR-CFG-03 | The query path (`kb-mcp`) MUST receive an explicit list of variables and no env file, so it can see neither the owner database credential nor any source credential. The list is `DATABASE_URL`, `MCP_HOST`, `MCP_PORT` and `SUMMARY_LANGUAGES`. | done |
 | NFR-CFG-04 | Only the services that sync (`kb-scheduler`, `kb-cli`, `kb-webhook`) MAY be given the env file. | done |
-| NFR-CFG-05 | The repository MUST be self-contained: compose services, schema, configuration template, operator guide and spec all live in it, and nothing in it names or depends on any project that deploys it. | done |
+| NFR-CFG-05 | The repository MUST be self-contained: compose services, schema, configuration template, operator guide and spec all live in it, and nothing in it names or depends on any project that deploys it. Documenting a supported identity provider is not a coupling: operator material (the docs, the provisioning scripts, their tests) MAY name one; service code, configuration templates and deployment files MUST NOT, so kb keeps working with any OIDC provider. | done |
 | NFR-CFG-06 | The MCP server MUST bind loopback unless `MCP_HOST` says otherwise, and `MCP_BIND` MUST default to loopback. | done |
 
 ### Key Entities
