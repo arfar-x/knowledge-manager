@@ -162,6 +162,9 @@ adapter and use case, not a rewrite.
 
 ## Conventions
 
+- **Commit messages follow Conventional Commits**: `type(scope): subject`,
+  type one of `feat`, `fix`, `docs`, `test`, `chore`, `refactor`, `perf`,
+  `build`, `ci`. Do not invent a type, and do not stack two (`a+b` style).
 - **Models over dicts at every boundary.** `Entry`, `Location`, `Override`,
   `SourceDocument`, `SummaryDraft` are frozen pydantic models with
   `extra="forbid"`. Data arriving from a source, a model draft, a database row
