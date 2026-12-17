@@ -37,6 +37,7 @@ class FakeKc:
         self.clients = {}        # client_id -> representation (with id)
         self.mappers = {}        # (client_id, mapper name) -> representation
         self.users = {}          # username -> {"id", "username"}
+        self.user_bodies = {}    # username -> the body it was created with
         self.user_roles = {}     # username -> {role names}
         self.user_groups = {}    # username -> {group names}
         self.passwords = set()   # usernames given a password in this run
@@ -125,6 +126,7 @@ class FakeKc:
         if rest[0] == "users":
             if method == "POST" and len(rest) == 1:  # create the user
                 self.users[body["username"]] = {"id": self._id(), "username": body["username"]}
+                self.user_bodies[body["username"]] = body
                 uid = self.users[body["username"]]["id"]
                 return FakeResponse(f"/admin/realms/{realm}/users/{uid}")
             username = self._username_of(rest[1])
@@ -221,6 +223,18 @@ def test_first_run_creates_everything():
     assert world.user_roles == {"ops-user": {"admin"}}
     assert world.user_groups == {"dev-one": {"engineering"}}
     assert world.passwords == {"ops-user", "dev-one"}
+
+
+def test_created_users_carry_a_complete_profile():
+    # A fresh realm resolves VERIFY_PROFILE at login and refuses the password
+    # grant while the profile is incomplete; the fields must be present at
+    # creation, or the user the script makes can never sign in.
+    world = FakeKc()
+    kc_init.provision(world, config(), password="pw")
+    for username in ("ops-user", "dev-one"):
+        body = world.user_bodies[username]
+        assert body["firstName"] and body["lastName"], username
+        assert body["email"].endswith("@users.invalid"), username
 
 
 def test_a_second_run_writes_nothing():

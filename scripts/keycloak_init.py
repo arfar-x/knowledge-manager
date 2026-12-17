@@ -320,7 +320,15 @@ def ensure_user(kc: Kc, realm: str, username: str, password: str | None, *,
     user = next((u for u in found if u.get("username") == username), None)
     if user is None:
         act(kc, "create", f"user '{username}'")
-        r = kc.write("POST", f"/realms/{realm}/users", {"username": username, "enabled": True})
+        # A fresh realm resolves VERIFY_PROFILE at login and refuses the
+        # password grant while the profile is incomplete -- the console's
+        # "Required user actions" box stays empty while that happens. The
+        # three profile fields below keep a created user able to sign in.
+        r = kc.write("POST", f"/realms/{realm}/users",
+                     {"username": username, "enabled": True,
+                      "firstName": username.capitalize(),
+                      "lastName": username.capitalize(),
+                      "email": f"{username}@users.invalid"})
         user_id = _id_from_location(r)
         if password:
             act(kc, "create", f"password for '{username}'")
