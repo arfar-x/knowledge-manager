@@ -38,6 +38,11 @@ export interface RunDetail extends RunSummary {
   checkpoint: string | null;
 }
 
+export interface RunLines {
+  lines: string[];
+  progress: { done: number; total: number | null };
+}
+
 export interface SchedulerView {
   alive: boolean;
   beat_at: string;

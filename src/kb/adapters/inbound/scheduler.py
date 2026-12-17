@@ -33,7 +33,7 @@ from kb.application.ports.sync_queue import (
     SyncRequest,
 )
 from kb.application.use_cases.refresh_entries import RefreshEntries
-from kb.application.use_cases.run_recorder import RunRecorder
+from kb.application.use_cases.run_recorder import LineCollector, RunRecorder
 from kb.application.use_cases.schedule import Job, JobKind, ScheduleState, due
 from kb.application.use_cases.sync_source import Mode
 from kb.config import process_environment
@@ -328,7 +328,7 @@ class Scheduler:
         try:
             result = self._execute(
                 mechanism, source_id, config, mode=mode, dry_run=dry_run, forced=forced,
-                manual=triggered_by is not Trigger.SCHEDULED,
+                manual=triggered_by is not Trigger.SCHEDULED, run_id=run_id,
             )
         except Exception as exc:
             error = str(exc) or type(exc).__name__
@@ -376,6 +376,7 @@ class Scheduler:
         dry_run: bool,
         forced: bool,
         manual: bool,
+        run_id: int | None = None,
     ) -> _Result:
         if mechanism == "purge":
             purged = self._container.store.purge_content(source_id or "")
@@ -421,15 +422,39 @@ class Scheduler:
         sync_mode = Mode.FULL if mechanism == JobKind.FULL_SCRAPE.value else Mode.INCREMENTAL
         checkpoint = self._container.store.get_checkpoint(source.source_id)
 
-        report = self._container.sync.execute(
-            source,
-            mode=sync_mode,
-            dry_run=dry_run,
-            force=forced,
-            checkpoint=checkpoint,
-            content=config.content_policy_for(source_config),
-            vocabulary=config.vocabulary_for(source_config),
+        # The run's own log (FR-ADM-23): start, one line per document, the
+        # rejections and the totals -- what the console shows instead of
+        # anybody opening the scheduler's stdout.
+        collect = LineCollector(self._runs, run_id)
+        flags = " ".join(flag for flag, on in (("dry run", dry_run), ("forced", forced)) if on)
+        self._recorder.note(
+            run_id,
+            f"start: {mechanism} of {source.source_id}" + (f" ({flags})" if flags else ""),
         )
+        try:
+            report = self._container.sync.execute(
+                source,
+                mode=sync_mode,
+                dry_run=dry_run,
+                force=forced,
+                checkpoint=checkpoint,
+                on_progress=lambda index, document: collect(
+                    f"#{index} -- {document.title or document.external_id}"
+                ),
+                content=config.content_policy_for(source_config),
+                vocabulary=config.vocabulary_for(source_config),
+            )
+        except Exception as exc:
+            collect(f"failed: {str(exc).strip() or type(exc).__name__}")
+            collect.flush()
+            raise
+        for item in report.rejected:
+            collect(f"rejected {item}")
+        collect(
+            f"done: seen={report.seen} created={report.created} updated={report.updated} "
+            f"unchanged={report.unchanged} revived={report.revived} missing={report.missing}"
+        )
+        collect.flush()
         if report.checkpoint and not dry_run:
             # Only after the run returned: a checkpoint advanced past a failure
             # would skip whatever that run never saw.

@@ -93,6 +93,41 @@ class PostgresRunLog(_Base):
                 },
             )
 
+    def append_lines(self, run_id: int, lines: Sequence[str]) -> None:
+        with self._connection.transaction(), self._connection.cursor() as cursor:
+            for line in lines:
+                # seq comes from the run's own last line: one statement, no
+                # round trip to learn where the next one goes.
+                cursor.execute(
+                    """
+                    INSERT INTO sync_run_line (run_id, seq, line)
+                    SELECT %s, coalesce(max(seq), -1) + 1, %s
+                      FROM sync_run_line WHERE run_id = %s
+                    """,
+                    (run_id, line, run_id),
+                )
+
+    def run_lines(self, run_id: int) -> list[str]:
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT line FROM sync_run_line WHERE run_id = %s ORDER BY seq", (run_id,)
+            )
+            return [row["line"] for row in cursor.fetchall()]
+
+    def last_full_seen(self, source_id: str, *, excluding_run: int) -> int | None:
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT seen FROM sync_run
+                 WHERE source_id = %s AND mechanism = 'full_scrape'
+                   AND finished_at IS NOT NULL AND id <> %s
+                 ORDER BY started_at DESC LIMIT 1
+                """,
+                (source_id, excluding_run),
+            )
+            row = cursor.fetchone()
+            return row["seen"] if row else None
+
     def close_interrupted(self, *, at: datetime) -> int:
         with self._connection.transaction(), self._connection.cursor() as cursor:
             cursor.execute(

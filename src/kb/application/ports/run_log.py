@@ -128,6 +128,20 @@ class RunLog(Protocol):
 
     def get_run(self, run_id: int) -> RunRecord | None: ...
 
+    def append_lines(self, run_id: int, lines: Sequence[str]) -> None:
+        """Append the run's own log lines (FR-ADM-23): start, per-document
+        progress, rejections, failure, completion. Append-only."""
+        ...
+
+    def run_lines(self, run_id: int) -> list[str]:
+        """The run's lines, in order."""
+        ...
+
+    def last_full_seen(self, source_id: str, *, excluding_run: int) -> int | None:
+        """How many documents the last completed full run of this source saw:
+        the total an in-progress run is measured against (FR-ADM-23)."""
+        ...
+
     def latest_per_source(self) -> dict[str, RunRecord]:
         """The most recent run of each source, for one overview instead of one
         query per source card."""

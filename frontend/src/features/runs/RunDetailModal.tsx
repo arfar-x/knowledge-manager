@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react';
+
 import { Download, FileCheck } from 'lucide-react';
 
 import { api } from '../../api/api';
@@ -11,6 +13,17 @@ import { useResource } from '../../lib/useResource';
 export function RunDetailModal({ runId, now, onClose }: { runId: number; now?: string; onClose: () => void }) {
   const run = useResource(() => api.run(runId), [runId], (data) => (data?.status === 'running' ? 3000 : null));
   const data = run.data;
+  // The run's own log lines, on the same 3s beat while it runs (FR-ADM-23).
+  const lines = useResource(
+    () => api.runLines(runId),
+    [runId],
+    () => (data?.status === 'running' ? 3000 : null),
+  );
+  const logBox = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = logBox.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [lines.data]);
 
   return (
     <Modal
@@ -91,6 +104,41 @@ export function RunDetailModal({ runId, now, onClose }: { runId: number; now?: s
               <p className="mt-1.5 text-[11px] text-slate-500">A page that cannot become an entry is skipped and reported; it never stops the run.</p>
             </div>
           ) : null}
+
+          <div>
+            <h3 className="mb-1.5 font-semibold text-slate-300">Logs</h3>
+            {lines.data ? (
+              lines.data.lines.length ? (
+                <>
+                  <p className="mb-1.5 font-mono text-[11px] text-slate-400">
+                    {lines.data.progress.total ? (
+                      <>
+                        progress: {lines.data.progress.done} of ~{lines.data.progress.total} · ~
+                        {Math.max(lines.data.progress.total - lines.data.progress.done, 0)} left
+                      </>
+                    ) : (
+                      <>progress: {lines.data.progress.done} documents</>
+                    )}
+                    {run.data?.status === 'running' ? ' · live' : ''}
+                  </p>
+                  <div
+                    ref={logBox}
+                    className="max-h-56 space-y-0.5 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-slate-300"
+                  >
+                    {lines.data.lines.map((line, index) => (
+                      <div key={index}>{line}</div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <p className="text-[11px] text-slate-500">
+                  This run recorded no lines -- only sync runs keep a log.
+                </p>
+              )
+            ) : lines.error ? (
+              <p className="text-[11px] text-slate-500">The run's log lines could not be read.</p>
+            ) : null}
+          </div>
 
           {data.checkpoint ? (
             <p className="text-[11px] text-slate-500">

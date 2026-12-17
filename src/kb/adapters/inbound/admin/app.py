@@ -564,6 +564,28 @@ def build_app(
             return _error(404, "not_found", "no such run")
         return _json(views.run_detail(run))
 
+    async def run_lines(request: Request) -> Response:
+        # The run's own log lines plus how far it has got (FR-ADM-23). The
+        # total is the last completed full run's seen count: an estimate for
+        # a run in progress, and the only total a lazy source ever gives.
+        try:
+            run_id = int(request.path_params["run_id"])
+        except ValueError:
+            return _error(404, "not_found", "no such run")
+        run = services.runs.get_run(run_id)
+        if run is None:
+            return _error(404, "not_found", "no such run")
+        lines = services.runs.run_lines(run_id)
+        return _json(
+            {
+                "lines": lines,
+                "progress": {
+                    "done": sum(1 for line in lines if line.startswith("#")),
+                    "total": services.runs.last_full_seen(run.source_id, excluding_run=run_id),
+                },
+            }
+        )
+
     async def issues(_: Request) -> Response:
         loaded, error = config()
         beat = services.heartbeats.last_beat()
@@ -985,6 +1007,7 @@ def build_app(
         Route("/api/schedules", api(schedules)),
         Route("/api/runs", api(runs_list)),
         Route("/api/runs/{run_id}", api(run_get)),
+        Route("/api/runs/{run_id}/lines", api(run_lines)),
         Route("/api/issues", api(issues)),
         Route("/api/gaps", api(gaps)),
         Route("/api/graph/top", api(graph_top)),

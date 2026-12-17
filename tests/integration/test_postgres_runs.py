@@ -272,3 +272,28 @@ def test_a_run_that_has_been_running_for_a_day_no_longer_blocks_its_source(runs)
     start(runs, source="wiki", at=datetime.now(timezone.utc) - timedelta(hours=30))
     start(runs, source="jira", at=datetime.now(timezone.utc) - timedelta(minutes=10))
     assert runs.running_sources() == {"jira"}
+
+
+# Covers: FR-ADM-23
+def test_run_lines_round_trip_and_the_progress_total(runs):
+    finished = start(runs, source="wiki", mechanism="full_scrape")
+    runs.append_lines(finished, ["start: full_scrape of wiki", "#1 -- a page"])
+    runs.finish_run(
+        finished,
+        finished_at=T0 + timedelta(minutes=41),
+        counts={"seen": 252, "created": 3},
+    )
+
+    running = start(runs, source="wiki", mechanism="full_scrape", at=T0 + timedelta(hours=1))
+    runs.append_lines(running, ["start: full_scrape of wiki"])
+    runs.append_lines(running, ["#1 -- a page", "#2 -- another page"])
+
+    # Batches land in order, and the last completed full run gives the total
+    # an in-progress run is measured against.
+    assert runs.run_lines(running) == [
+        "start: full_scrape of wiki",
+        "#1 -- a page",
+        "#2 -- another page",
+    ]
+    assert runs.last_full_seen("wiki", excluding_run=running) == 252
+    assert runs.last_full_seen("somewhere-else", excluding_run=running) is None

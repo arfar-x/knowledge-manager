@@ -73,3 +73,39 @@ class RunRecorder:
             )
         except Exception:
             logger.exception("could not record the end of run %s", run_id)
+
+    def note(self, run_id: int | None, text: str) -> None:
+        """One line in the run's own log (FR-ADM-23). Losing a line is bad;
+        losing the run over one is worse, so a failure here is only logged."""
+        if self._runs is None or run_id is None:
+            return
+        try:
+            self._runs.append_lines(run_id, [text])
+        except Exception:
+            logger.exception("could not record a log line for run %s", run_id)
+
+
+class LineCollector:
+    """Buffers a run's log lines and writes them in batches, so a thousand
+    documents do not become a thousand round trips in the middle of the sync
+    (FR-ADM-23). The tail is the caller's to flush, at the end either way."""
+
+    def __init__(self, runs: RunLog | None, run_id: int | None, *, flush_every: int = 25) -> None:
+        self._runs = runs
+        self._run_id = run_id
+        self._flush_every = flush_every
+        self._buffer: list[str] = []
+
+    def __call__(self, text: str) -> None:
+        self._buffer.append(text)
+        if len(self._buffer) >= self._flush_every:
+            self.flush()
+
+    def flush(self) -> None:
+        lines, self._buffer = self._buffer, []
+        if not lines or self._runs is None or self._run_id is None:
+            return
+        try:
+            self._runs.append_lines(self._run_id, lines)
+        except Exception:
+            logger.exception("could not record the log lines of run %s", self._run_id)

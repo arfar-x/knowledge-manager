@@ -455,21 +455,34 @@ def _sources_command(args: argparse.Namespace, container: Any) -> dict[str, Any]
         line = f"\r{args.source}: syncing #{index} -- {label[:60]}"
         print(line.ljust(100), end="", file=sys.stderr, flush=True)
 
-    from kb.application.use_cases.run_recorder import RunRecorder
+    from kb.application.ports.knowledge_source import SourceDocument
+    from kb.application.use_cases.run_recorder import LineCollector, RunRecorder
     from kb.domain.runs import Trigger
 
     # FR-CLI-06: a run from here leaves the same record as a scheduled one --
     # the console's "what ran, and who started it" has no blind spot for the
     # CLI. `getattr`: a container without history simply records nothing.
     recorder = RunRecorder(getattr(container, "runs", None), container.clock)
+    mechanism = "full_scrape" if mode is Mode.FULL else "incremental"
     run_id = recorder.begin(
         source_id=source.source_id,
-        mechanism="full_scrape" if mode is Mode.FULL else "incremental",
+        mechanism=mechanism,
         triggered_by=Trigger.CLI,
         mode=mode.value,
         dry_run=args.dry_run,
         forced=args.force,
     )
+    # The run's own log (FR-ADM-23), beside the progress line on stderr: the
+    # console's run detail reads these, nobody reads a container's stdout.
+    collect = LineCollector(getattr(container, "runs", None), run_id)
+    flags = " ".join(flag for flag, on in (("dry run", args.dry_run), ("forced", args.force)) if on)
+    recorder.note(
+        run_id, f"start: {mechanism} of {source.source_id}" + (f" ({flags})" if flags else "")
+    )
+
+    def report(index: int, document: SourceDocument) -> None:
+        report_progress(index, document)
+        collect(f"#{index} -- {document.title or document.external_id}")
     # SIGTERM kills a Python process without unwinding; turn it into an exit so
     # the run below is closed rather than left `running`.
     import signal
@@ -489,21 +502,32 @@ def _sources_command(args: argparse.Namespace, container: Any) -> dict[str, Any]
             dry_run=args.dry_run,
             force=args.force,
             checkpoint=checkpoint,
-            on_progress=report_progress,
+            on_progress=report,
             content=config.content_policy_for(source_config),
             vocabulary=config.vocabulary_for(source_config),
         )
     except Exception as exc:  # the source is unreachable, auth failed, ...
+        collect(f"failed: {str(exc).strip() or type(exc).__name__}")
+        collect.flush()
         recorder.end(run_id, error=str(exc).strip() or type(exc).__name__)
         raise _Reportable("source_unavailable", str(exc).strip()) from exc
     except BaseException:
         # Ctrl-C, or SIGTERM from a container stopping: not an error to report,
         # but the run must not stay `running` -- a run that never ends blocks
         # every later sync of this source.
+        collect.flush()
         recorder.end(run_id, error="interrupted: the command was stopped before it finished")
         raise
     finally:
         print(file=sys.stderr)  # end the progress line before anything else prints
+
+    for item in report.rejected:
+        collect(f"rejected {item}")
+    collect(
+        f"done: seen={report.seen} created={report.created} updated={report.updated} "
+        f"unchanged={report.unchanged} revived={report.revived} missing={report.missing}"
+    )
+    collect.flush()
 
     recorder.end(
         run_id,

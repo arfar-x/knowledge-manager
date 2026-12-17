@@ -127,6 +127,20 @@ def test_a_scheduled_sync_hands_the_source_vocabulary_to_the_funnel(wired):
     assert seen["vocabulary"] == Vocabulary(kinds=("depends_on",), entity_types=("system",))
 
 
+def test_a_scheduled_sync_records_its_own_log_lines(wired):
+    # Covers: FR-ADM-23
+    # The run's log lives in its own record: start, one line per document,
+    # the totals at the end -- what the console reads instead of stdout.
+    container, _, scheduler, _ = wired
+
+    scheduler.tick(NOON)
+
+    lines = container.runs.run_lines(1)
+    assert lines[0] == "start: incremental of confluence-eng"
+    assert "#1 -- A page" in lines
+    assert lines[-1].startswith("done: seen=1")
+
+
 def test_a_lazy_refresh_carries_the_source_vocabulary(wired):
     # Covers: FR-REL-01
     # A refresh is a sync of one document: it must leave the same graph

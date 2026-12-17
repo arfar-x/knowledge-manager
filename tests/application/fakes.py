@@ -461,6 +461,7 @@ class FakeRunLog:
 
     def __init__(self) -> None:
         self.runs: list[RunRecord] = []
+        self.lines: dict[int, list[str]] = {}
 
     def _replace(self, run_id: int, **changes) -> None:
         for index, run in enumerate(self.runs):
@@ -522,6 +523,23 @@ class FakeRunLog:
         for run_id in stale:
             self._replace(run_id, status=RunStatus.ERROR, finished_at=at, error=INTERRUPTED)
         return len(stale)
+
+    def append_lines(self, run_id: int, lines: Sequence[str]) -> None:
+        self.lines.setdefault(run_id, []).extend(lines)
+
+    def run_lines(self, run_id: int) -> list[str]:
+        return list(self.lines.get(run_id, []))
+
+    def last_full_seen(self, source_id: str, *, excluding_run: int) -> int | None:
+        seen = [
+            run.seen
+            for run in self.runs
+            if run.source_id == source_id
+            and run.mechanism == "full_scrape"
+            and run.status is not RunStatus.RUNNING
+            and run.id != excluding_run
+        ]
+        return max(seen) if seen else None
 
     def running_sources(self) -> set[str]:
         return {run.source_id for run in self.runs if run.status is RunStatus.RUNNING}

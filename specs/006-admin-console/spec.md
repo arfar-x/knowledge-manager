@@ -231,6 +231,7 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered.
 | FR-ADM-20 | The console MUST show what the scheduler sees where only the scheduler can see it: whether syncing is switched off by its environment, and a configuration error that stops it. Nothing the console reads from its own environment may reach a response through a `${VAR}` in the file. | done |
 | FR-ADM-21 | The record editor MUST show an operator a record's summary, in every configured language, together with the control that drafts one on demand -- the summary to write or correct by hand sits directly under that control, not elsewhere in the form -- and, for a record that is published, MUST show the summary the catalog currently serves (and none for a record not yet published) so what agents are told can be compared with what is about to be saved. | done |
 | FR-ADM-22 | An operator MUST be able to edit a source's relation vocabulary -- its relation kinds and entity types -- through the same two-step flow as every other source setting, and a vocabulary name the domain refuses MUST be rejected at preview, never at the next sync (FR-REL-02). | done |
+| FR-ADM-23 | A run's detail MUST show the log lines the run recorded about itself -- start, per-document progress, rejections, failure and completion -- and, while a run is in progress, how far it has got and how much is left against the last known total for that source; reading them MUST NOT require the scheduler's logs, and a run that recorded none shows an empty state. | done |
 
 ### Key Entities
 
