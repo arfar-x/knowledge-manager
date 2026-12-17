@@ -116,11 +116,13 @@ class ReconcileDocument:
 
         if not force and not needs_resummarize(existing, digest):
             # The document is byte-identical to what we already catalogued.
-            # No model call, no rewrite -- only "we checked, it's still here",
-            # which is what keeps a 15-minute cadence affordable. The graph
-            # layer is derived from the same bytes, so it is left as it is;
-            # entries catalogued before the graph existed are filled by
-            # `kb graph rebuild` or the next change.
+            # No rewrite -- only "we checked, it's still here", which is what
+            # keeps a 15-minute cadence affordable. The graph layer is derived
+            # from the same bytes and left as it is, with one exception
+            # (FR-REL-11): a document the configured vocabulary has never seen
+            # is extracted here -- extraction only, the summary is not re-paid
+            # for -- so enabling or changing a vocabulary takes effect on the
+            # existing catalog without a force run.
             assert existing is not None  # needs_resummarize(None, ...) is always True
             if existing.deleted_at is not None:
                 self._store.revive(entry_id)
@@ -144,8 +146,10 @@ class ReconcileDocument:
                         }
                     )
                 )
+                self._backfill_extraction(existing, document, vocabulary)
                 return ReconcileResult(entry_id=entry_id, action=Action.UPDATED, summarized=False)
             self._store.touch(entry_id, at=now, source_version=document.version)
+            self._backfill_extraction(existing, document, vocabulary)
             return ReconcileResult(entry_id=entry_id, action=Action.UNCHANGED, summarized=False)
 
         draft = self._summarizer.draft(document)
@@ -210,3 +214,27 @@ class ReconcileDocument:
             ExtractRelations(self._store, self._graph, self._extractor).execute(
                 document, entry, vocabulary, chunks=texts
             )
+
+    def _backfill_extraction(
+        self, entry: Entry, document: SourceDocument, vocabulary: Vocabulary | None
+    ) -> None:
+        """Extraction for an unchanged document the configured vocabulary has
+        never seen (FR-REL-11): the bytes already have their summary, so only
+        the graph catches up -- and a cache row for the current vocabulary
+        version means it already has, so the cheap-sync rule holds everywhere
+        else (FR-REL-08)."""
+        if (
+            self._graph is None
+            or self._extractor is None
+            or vocabulary is None
+            or not vocabulary.kinds
+        ):
+            return
+        version = vocabulary.version()
+        if self._graph.get_extraction(entry.id, entry.content_hash, version) is not None:
+            return
+        from kb.application.use_cases.extract_relations import ExtractRelations
+
+        ExtractRelations(self._store, self._graph, self._extractor).execute(
+            document, entry, vocabulary, chunks=chunk_text(document.body)
+        )
