@@ -47,43 +47,21 @@ interface Label {
   half: number;
 }
 
-/** Circle start, then repulsion + spring + gravity until it stops moving. */
+/** Even angles on an ellipse: the ring the view wants at any neighbour count.
+ *  A force settle was here before; it equalised at a dozen neighbours but
+ *  left six or eight on an uneven, clamped polygon, and a simulation buys
+ *  nothing a clock does not: the order is the API's, the angles are even. */
 function settle(neighbors: GraphNeighbor[]): Placed[] {
-  const pos = neighbors.map((_, i) => {
-    const angle = (2 * Math.PI * i) / neighbors.length - Math.PI / 2;
-    return { x: CX + 110 * Math.cos(angle), y: CY + 92 * Math.sin(angle) };
-  });
-  for (let round = 0; round < 200; round++) {
-    for (let i = 0; i < pos.length; i++) {
-      const a = pos[i]!;
-      for (let j = i + 1; j < pos.length; j++) {
-        const b = pos[j]!;
-        let dx = b.x - a.x;
-        let dy = b.y - a.y;
-        const d = Math.max(Math.hypot(dx, dy), 1);
-        const push = 20000 / (d * d);
-        dx = (dx / d) * push;
-        dy = (dy / d) * push;
-        a.x -= dx;
-        a.y -= dy;
-        b.x += dx;
-        b.y += dy;
-      }
-    }
-    for (const p of pos) {
-      const dx = CX - p.x;
-      const dy = CY - p.y;
-      const d = Math.max(Math.hypot(dx, dy), 1);
-      const pull = (d - 118) * 0.03;
-      p.x += (dx / d) * pull;
-      p.y += (dy / d) * pull;
-      p.x = Math.min(W - 52, Math.max(52, p.x));
-      p.y = Math.min(H - 30, Math.max(24, p.y));
-    }
-  }
+  const rx = 150;
+  const ry = 112;
   return neighbors.map((neighbor, i) => {
-    const p = pos[i]!;
-    return { neighbor, x: p.x, y: p.y, color: neighbor.direction === 'out' ? OUT : IN };
+    const angle = (2 * Math.PI * i) / neighbors.length - Math.PI / 2;
+    return {
+      neighbor,
+      x: CX + rx * Math.cos(angle),
+      y: CY + ry * Math.sin(angle),
+      color: neighbor.direction === 'out' ? OUT : IN,
+    };
   });
 }
 
@@ -174,13 +152,21 @@ export function layoutGraph(neighbors: GraphNeighbor[], centerTitle: string): Gr
   }
 
   // Nudge node labels (and the centre label) apart where their boxes touch.
+  // The box depends on the anchor: a start-anchored label begins at x and
+  // a end-anchored one ends at it, so measuring both as centred would leave
+  // the side labels' true overlap invisible.
+  const span = (l: Label): [number, number] =>
+    l.anchor === 'start' ? [l.x, l.x + l.half * 2]
+    : l.anchor === 'end' ? [l.x - l.half * 2, l.x]
+    : [l.x - l.half, l.x + l.half];
   const boxes = [...nodeLabels, centreLabel].sort((a, b) => a.y - b.y);
   for (let i = 1; i < boxes.length; i++) {
     for (let j = 0; j < i; j++) {
       const a = boxes[j]!;
       const b = boxes[i]!;
-      const overlap = a.x + a.half > b.x - b.half && b.x + b.half > a.x - a.half;
-      if (overlap && Math.abs(a.y - b.y) < 10) b.y = a.y + 10;
+      const [alo, ahi] = span(a);
+      const [blo, bhi] = span(b);
+      if (alo < bhi && blo < ahi && Math.abs(a.y - b.y) < 10) b.y = a.y + 10;
     }
   }
 
