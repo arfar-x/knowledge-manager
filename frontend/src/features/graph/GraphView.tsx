@@ -1,18 +1,23 @@
 // The console's graph view: top nodes first, detail on selection. Read-only
 // by design (FR-GRV-04) -- every call is a GET, and a correction is made in
-// the source document and arrives at the next sync. The mini-graph is plain
-// SVG: one centre node, its bounded neighbours around it, no graph library
-// (D-9's shortcut: 10^3-10^4 nodes never need canvas here, the console shows
-// one node at a time).
+// the source document and arrives at the next sync. The one-hop view is a
+// force-settled SVG graph (ForceGraph): no graph library, because the console
+// shows one node at a time and a dozen nodes never need an engine.
 
-import { GitBranch } from 'lucide-react';
+import { useState } from 'react';
+
+import { ChevronLeft, ChevronRight, GitBranch } from 'lucide-react';
 
 import { api } from '../../api/api';
-import type { GraphNeighbor, GraphNodeResponse } from '../../api/types';
+import type { GraphNodeResponse } from '../../api/types';
 import { Badge } from '../../components/ui/Badge';
 import { Empty, LoadError, Loading, Page } from '../../components/ui/Page';
-import { card, sectionTitle } from '../../components/ui/styles';
+import { button, card, sectionTitle } from '../../components/ui/styles';
 import { useResource } from '../../lib/useResource';
+import { ForceGraph } from './ForceGraph';
+
+/** Top nodes per page; the endpoint caps at 100, the list paginates what it gets. */
+const PAGE = 10;
 
 export function GraphView({
   param,
@@ -21,7 +26,13 @@ export function GraphView({
   param: string | null;
   onNavigate: (name: string, param?: string | number | null) => void;
 }) {
-  const top = useResource(api.graphTop, [], 30000);
+  const top = useResource(() => api.graphTop(100), [], 30000);
+  const [page, setPage] = useState(0);
+  const total = top.data?.nodes.length ?? 0;
+  const pages = Math.max(1, Math.ceil(total / PAGE));
+  const current = Math.min(page, pages - 1);
+  const from = current * PAGE;
+  const pageNodes = (top.data?.nodes ?? []).slice(from, from + PAGE);
 
   return (
     <Page
@@ -35,23 +46,48 @@ export function GraphView({
         <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <div className={`${card} p-5`}>
             <h2 className={`${sectionTitle} mb-3`}>Top nodes</h2>
-            {top.data.nodes.length ? (
-              <ul className="divide-y divide-slate-800/80">
-                {top.data.nodes.map((node) => (
-                  <li key={node.entry_id}>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('graph', node.entry_id)}
-                      className={`flex w-full items-center justify-between gap-3 py-2.5 text-left text-xs ${
-                        param === node.entry_id ? 'text-indigo-300' : 'text-slate-200 hover:text-indigo-300'
-                      }`}
-                    >
-                      <span className="truncate">{titleOf(node.title) || node.entry_id}</span>
-                      <Badge tone="cyan" title="relations touching this entry">{node.degree}</Badge>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+            {total ? (
+              <>
+                <ul className="divide-y divide-slate-800/80">
+                  {pageNodes.map((node) => (
+                    <li key={node.entry_id}>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('graph', node.entry_id)}
+                        className={`flex w-full items-center justify-between gap-3 py-2.5 text-left text-xs ${
+                          param === node.entry_id ? 'text-indigo-300' : 'text-slate-200 hover:text-indigo-300'
+                        }`}
+                      >
+                        <span className="truncate">{titleOf(node.title) || node.entry_id}</span>
+                        <Badge tone="cyan" title="relations touching this entry">{node.degree}</Badge>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-3 flex items-center justify-between">
+                  <button
+                    type="button"
+                    aria-label="Previous page of top nodes"
+                    className={button.icon}
+                    disabled={current === 0}
+                    onClick={() => setPage(current - 1)}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <span className="text-[11px] text-slate-500">
+                    {from + 1}–{Math.min(from + PAGE, total)} of {total}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Next page of top nodes"
+                    className={button.icon}
+                    disabled={current === pages - 1}
+                    onClick={() => setPage(current + 1)}
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </>
             ) : (
               <p className="py-4 text-center text-xs text-slate-500">
                 No relations yet. They are extracted during sync, from sources that configure a vocabulary.
@@ -121,7 +157,7 @@ function NodeDetail({
           <div className={`${card} p-5`}>
             <h2 className={`${sectionTitle} mb-3`}>Relations</h2>
             {relations.data.neighbors.length ? (
-              <NeighborGraph neighbors={relations.data.neighbors} onNavigate={onNavigate} />
+              <ForceGraph neighbors={relations.data.neighbors} onOpen={(id) => onNavigate('graph', id)} />
             ) : (
               <p className="py-2 text-xs text-slate-500">No relations recorded for this entry.</p>
             )}
@@ -143,79 +179,6 @@ function NodeDetail({
       ) : (
         <Loading />
       )}
-    </div>
-  );
-}
-
-/**
- * The bounded one-hop view: the entry at the centre, its neighbours around
- * it. Positions are plain trigonometry -- a library would be a dependency
- * for a circle. Clicking a neighbour opens it.
- */
-function NeighborGraph({
-  neighbors,
-  onNavigate,
-}: {
-  neighbors: GraphNeighbor[];
-  onNavigate: (name: string, param?: string | number | null) => void;
-}) {
-  const size = 320;
-  const radius = 118;
-  const centre = size / 2;
-  const shown = neighbors.slice(0, 8);
-  return (
-    <div>
-      <svg viewBox={`0 0 ${size} ${size}`} className="mx-auto block w-full max-w-sm" role="img" aria-label="one-hop relation graph">
-        {shown.map((neighbor, index) => {
-          const angle = (2 * Math.PI * index) / shown.length - Math.PI / 2;
-          const x = centre + radius * Math.cos(angle);
-          const y = centre + radius * Math.sin(angle);
-          return (
-            <g key={`${neighbor.other.id}:${index}`}>
-              <line x1={centre} y1={centre} x2={x} y2={y} stroke={neighbor.direction === 'out' ? '#22d3ee' : '#818cf8'} strokeWidth="1.5" strokeOpacity="0.6" />
-              <circle
-                cx={x}
-                cy={y}
-                r="26"
-                className="cursor-pointer fill-slate-800 stroke-slate-600 hover:stroke-indigo-400"
-                onClick={() => onNavigate('graph', neighbor.other.id)}
-              >
-                <title>{`${neighbor.direction === 'out' ? '→' : '←'} ${neighbor.kind}: ${titleOf(neighbor.other.title) || neighbor.other.id}`}</title>
-              </circle>
-              <text x={x} y={y + 40} textAnchor="middle" className="fill-slate-500 text-[9px]">
-                {neighbor.kind}
-              </text>
-            </g>
-          );
-        })}
-        <circle cx={centre} cy={centre} r="30" className="fill-indigo-600/30 stroke-indigo-400" />
-        <text x={centre} y={centre + 4} textAnchor="middle" className="fill-slate-200 text-[10px] font-semibold">
-          this
-        </text>
-      </svg>
-      <ul className="mt-3 divide-y divide-slate-800/80">
-        {shown.map((neighbor, index) => (
-          <li key={`row:${neighbor.other.id}:${index}`} className="py-2.5 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge tone={neighbor.direction === 'out' ? 'cyan' : 'purple'}>
-                {neighbor.direction === 'out' ? '→' : '←'} {neighbor.kind}
-              </Badge>
-              <button
-                type="button"
-                className="font-medium text-slate-200 hover:text-indigo-300"
-                onClick={() => onNavigate('graph', neighbor.other.id)}
-              >
-                {titleOf(neighbor.other.title) || neighbor.other.id}
-              </button>
-            </div>
-            {neighbor.prov_excerpt ? (
-              <p className="mt-1 border-l-2 border-slate-700 pl-2 text-[11px] italic text-slate-500">
-                “{neighbor.prov_excerpt}” <span className="not-italic">— from {neighbor.prov_entry_id}</span>
-              </p>
-            ) : null}
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }

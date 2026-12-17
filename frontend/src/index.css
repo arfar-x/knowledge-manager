@@ -8,6 +8,12 @@ body {
   background: #020617; /* slate-950 */
 }
 
+/* Browsers draw an arrow over buttons; the console's are all actions. */
+button:not(:disabled),
+[role='button']:not(:disabled) {
+  cursor: pointer;
+}
+
 /* Persian and other right-to-left text gets a font that has it, and the
    form editor sets dir="rtl" per field. */
 [dir='rtl'] {

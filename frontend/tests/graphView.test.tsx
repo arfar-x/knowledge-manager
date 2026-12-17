@@ -80,10 +80,13 @@ describe('GraphView', () => {
     expect(await screen.findByText('What the gateway is.')).toBeInTheDocument();
     expect(screen.getByText('1 relations')).toBeInTheDocument();
     expect(screen.getByText('1 chunks')).toBeInTheDocument();
-    // The relation, its provenance excerpt, and the entry's own chunk.
-    const relation = await screen.findByText('→ depends_on');
-    expect(within(relation.closest('li')!).getByText('Refund ledger')).toBeInTheDocument();
-    // Once as the claim's provenance, once as the entry's own excerpt.
+    // The relation as a drawn graph: a glowing edge labelled with its kind,
+    // the neighbour node named under it.
+    const svg = await screen.findByRole('img', { name: 'one-hop relation graph' });
+    expect(within(svg).getByText('→ depends_on')).toBeInTheDocument();
+    expect(within(svg).getByText('Refund ledger')).toBeInTheDocument();
+    // Once as the claim's provenance (the node's tooltip), once as the
+    // entry's own excerpt.
     expect((await screen.findAllByText(/The gateway runs payments/)).length).toBe(2);
     expect(screen.getByText('open the document →')).toHaveAttribute('href', 'https://wiki/10');
   });
@@ -91,11 +94,27 @@ describe('GraphView', () => {
   it('clicking a neighbour navigates to it', async () => {
     mockFetch(routes());
     const { navigate } = view(GATEWAY);
-    // The top list and the relations row both name the neighbour; the
-    // relations row is the second.
-    const buttons = await screen.findAllByRole('button', { name: 'Refund ledger' });
-    await userEvent.click(buttons.at(-1)!);
+    const svg = await screen.findByRole('img', { name: 'one-hop relation graph' });
+    await userEvent.click(within(svg).getByRole('button', { name: /Open Refund ledger/ }));
     expect(navigate).toHaveBeenCalledWith('graph', LEDGER);
+  });
+
+  it('paginates the top nodes', async () => {
+    const nodes = Array.from({ length: 12 }, (_, i) => ({
+      entry_id: `confluence-eng:${i}`,
+      title: { en: `Node ${i}` },
+      degree: 12 - i,
+    }));
+    mockFetch({ ...routes(), 'GET /api/graph/top': { body: { nodes } } });
+    view();
+    expect(await screen.findByText('Node 0')).toBeInTheDocument();
+    expect(screen.getByText('1–10 of 12')).toBeInTheDocument();
+    expect(screen.queryByText('Node 10')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Previous page of top nodes' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Next page of top nodes' }));
+    expect(screen.getByText('Node 10')).toBeInTheDocument();
+    expect(screen.getByText('11–12 of 12')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next page of top nodes' })).toBeDisabled();
   });
 
   it('says so when the graph holds nothing yet', async () => {
