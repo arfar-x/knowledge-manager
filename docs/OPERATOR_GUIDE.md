@@ -44,7 +44,8 @@ text (`store_raw_content`) hands over that text too.
 ## Requiring logins (optional)
 
 To make agents act as named people, point the server at an OIDC provider --
-anything that publishes an OpenID Connect discovery document. Set two values in
+anything that publishes an OpenID Connect discovery document. A step-by-step
+Keycloak setup, mappers included, is in [`SSO.md`](SSO.md). Set two values in
 `.env` and restart `kb-mcp`:
 
 ```bash

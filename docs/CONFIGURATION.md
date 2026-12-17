@@ -51,7 +51,8 @@ All live in `.env` unless a row says otherwise.
 
 ### Caller authentication (optional)
 
-See [`OPERATOR_GUIDE.md`](OPERATOR_GUIDE.md) for the provider-side setup. All three go to `kb-mcp` and nowhere else; none is a secret.
+See [`OPERATOR_GUIDE.md`](OPERATOR_GUIDE.md) for the provider-side setup;
+[`SSO.md`](SSO.md) walks a Keycloak configuration step by step. All three go to `kb-mcp` and nowhere else; none is a secret.
 
 | Variable | Required | Default | Notes |
 |---|---|---|---|
@@ -77,7 +78,8 @@ See [`OPERATOR_GUIDE.md`](OPERATOR_GUIDE.md#the-admin-console). Set the first tw
 Console SSO (FR-AUTH-09), optional: sign in through the OIDC provider instead
 of the shared token. `ADMIN_OIDC_CLIENT_ID`, `ADMIN_SESSION_SECRET` and
 `ADMIN_PUBLIC_URL` turn it on together or not at all -- a half-configured
-console refuses to start, naming what is missing. `OIDC_ISSUER` (above) names
+console refuses to start, naming what is missing. [`SSO.md`](SSO.md) walks a
+Keycloak configuration step by step. `OIDC_ISSUER` (above) names
 the provider; setting it alone does not change the console.
 
 | Variable | Required | Default | Notes |

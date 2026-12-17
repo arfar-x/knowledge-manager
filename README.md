@@ -152,7 +152,7 @@ src/kb/
   resources/       📄 the sources.yaml template
 frontend/          🖥️ the admin console's web app (built into its own image only)
 specs/             📜 the requirements, one directory per capability; source of truth
-docs/              📚 OPERATOR_GUIDE.md, CONFIGURATION.md
+docs/              📚 OPERATOR_GUIDE.md, CONFIGURATION.md, SSO.md
 tests/  e2e/       ✅ unit + integration tests; the end-to-end run
 compose.yaml  compose.test.yaml  Dockerfile  .env.example
 ```
