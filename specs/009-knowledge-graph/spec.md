@@ -229,6 +229,7 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered. Statuses:
 | FR-REL-07 | Extraction MUST resolve each triple's endpoints against the catalog through the same normalization the entity hub uses; a triple whose endpoints do not resolve MUST be rejected and counted, never stored — the graph holds no edge pointing at nothing. | done |
 | FR-REL-08 | Extraction results MUST be stored keyed by the document version that produced them — the `entry_content` pattern — so a rebuild re-extracts only changed documents, and re-syncing an unchanged document neither costs a model call nor duplicates edges. | done |
 | FR-REL-09 | When an entry is deleted or changed, the graph data derived from it — chunks, adjacency and edges — MUST be replaced or deleted in the same funnel step; an edge whose provenance entry no longer exists MUST NOT be served, not even between syncs. | done |
+| FR-REL-10 | Extraction MUST offer the model a bounded candidate set of known entries — the most connected nodes plus entries similar to the document's title — and MUST accept a catalog entry id the model returns beside an endpoint name; an id is honoured only when it is in the candidate set and the entry exists, while name-only resolution stays strict (FR-REL-07). The candidate set never includes the document's own entry. | done |
 
 ### Console graph view — `FR-GRV`
 

@@ -16,7 +16,7 @@ import pytest
 from kb.adapters.outbound.confluence_source import ConfluenceKnowledgeSource, storage_to_text
 from kb.adapters.outbound.jira_source import JiraKnowledgeSource, adf_to_text
 from kb.adapters.outbound.llm_summarizer import LlmRelationExtractor, LlmSummarizer
-from kb.application.ports.extractor import RelationExtractor
+from kb.application.ports.extractor import EntityCandidate, RelationExtractor
 from kb.application.ports.knowledge_source import KnowledgeSource, SourceDocument
 from kb.domain.entry import EntryType, Location
 from kb.domain.graph import Vocabulary
@@ -610,3 +610,25 @@ def test_a_failed_call_raises_so_the_use_case_reports_it():
     with pytest.raises(RuntimeError, match="extraction failed"):
         ex.extract(source_document(), VOCAB, chunks=("Some text.",))
     assert len(session.requests) == 2  # one retry, same request shape
+
+
+def test_the_extractor_offers_its_candidates_and_reads_their_linked_ids():
+    # Covers: FR-REL-10
+    payload = json.dumps({"triples": [
+        {"kind": "depends_on", "subject": "Payment gateway", "subject_id": "confluence-eng:10",
+         "object": "Refund ledger", "object_id": "confluence-eng:11"},
+    ]})
+    ex, session = extractor([completion(payload)])
+    candidates = (
+        EntityCandidate(entry_id="confluence-eng:10", title="Payments gateway"),
+        EntityCandidate(entry_id="confluence-eng:11", title="Refund ledger"),
+    )
+
+    draft = ex.extract(
+        source_document(), VOCAB, chunks=("The gateway runs payments.",), candidates=candidates
+    )
+
+    body = session.requests[0][1]
+    assert "confluence-eng:10 | Payments gateway" in body["messages"][1]["content"]
+    assert draft.triples[0].subject_id == "confluence-eng:10"
+    assert draft.triples[0].object_id == "confluence-eng:11"

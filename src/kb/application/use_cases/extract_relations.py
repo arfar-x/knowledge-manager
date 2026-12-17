@@ -19,7 +19,7 @@ from typing import Sequence
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from kb.application.ports.entry_store import EntryStore
-from kb.application.ports.extractor import RelationExtractor
+from kb.application.ports.extractor import EntityCandidate, RelationExtractor
 from kb.application.ports.graph_store import GraphStore
 from kb.application.ports.knowledge_source import SourceDocument
 from kb.domain.entry import Entry
@@ -84,12 +84,15 @@ class ExtractRelations:
                 edges=len(cached.triples), rejected=cached.rejected_count,
             )
         try:
-            draft = self._extractor.extract(document, vocabulary, chunks=chunks)
+            candidates = self._candidates(document, entry)
+            draft = self._extractor.extract(
+                document, vocabulary, chunks=chunks, candidates=candidates
+            )
         except Exception as exc:  # noqa: BLE001 - one bad document, one report
             logger.warning("extracting relations from %s failed: %s", entry.id, exc)
             return ExtractionOutcome(entry_id=entry.id, failed=True)
 
-        edges, rejected = self._validate(draft.triples, entry, vocabulary)
+        edges, rejected = self._validate(draft.triples, entry, vocabulary, candidates)
         self._graph.put_edges(entry.id, edges)
         self._graph.put_extraction(
             Extraction(
@@ -109,19 +112,24 @@ class ExtractRelations:
         return ExtractionOutcome(entry_id=entry.id, edges=len(edges), rejected=rejected)
 
     def _validate(
-        self, triples: Sequence[Triple], entry: Entry, vocabulary: Vocabulary
+        self,
+        triples: Sequence[Triple],
+        entry: Entry,
+        vocabulary: Vocabulary,
+        candidates: Sequence[EntityCandidate] = (),
     ) -> tuple[tuple[Edge, ...], int]:
         """Vocabulary, then endpoint resolution, then shape -- each failure
         counted, never stored (FR-REL-02, FR-REL-07)."""
         edges: list[Edge] = []
         seen: set[tuple[str, str, str, int | None]] = set()
         rejected = 0
+        allowed = frozenset(candidate.entry_id for candidate in candidates)
         for triple in triples:
             if not vocabulary.allows(triple.kind):
                 rejected += 1
                 continue
-            subject = self._resolve_endpoint(triple.subject)
-            object_id = self._resolve_endpoint(triple.object)
+            subject = self._resolve_endpoint(triple.subject, triple.subject_id, allowed)
+            object_id = self._resolve_endpoint(triple.object, triple.object_id, allowed)
             if subject is None or object_id is None or subject == object_id:
                 # Unresolved endpoints and self-claims leave no edge pointing
                 # at nothing (FR-REL-07; the table rejects self-edges too).
@@ -146,11 +154,58 @@ class ExtractRelations:
             edges.append(edge)
         return tuple(edges), rejected
 
-    def _resolve_endpoint(self, name: str) -> str | None:
-        """A name to an entry id, through the same normalization and strict
-        matching the entity hub uses (FR-REL-07). The first match in ranked
-        order wins; two distinct things sharing a name are KG-01, fixed in
-        the sources."""
+    #: The link-target pool (FR-REL-10): graph hubs plus title-similar
+    #: entries. Bounded -- a prompt carries names, not a catalog.
+    CANDIDATE_LIMIT = 40
+
+    def _candidates(
+        self, document: SourceDocument, entry: Entry
+    ) -> tuple[EntityCandidate, ...]:
+        """The most connected entries, then entries similar to this document's
+        title, never the document's own: the model links mentions to real
+        catalog entries instead of naming them in free text."""
+        out: list[EntityCandidate] = []
+        seen: set[str] = {entry.id}
+        for node in self._graph.top_nodes(limit=self.CANDIDATE_LIMIT):
+            if node.entry_id in seen:
+                continue
+            seen.add(node.entry_id)
+            out.append(
+                EntityCandidate(
+                    entry_id=node.entry_id,
+                    title=next(iter(node.title.values()), node.entry_id),
+                )
+            )
+        for found in self._store.search(normalize(document.title), limit=10, caller=_OPERATOR):
+            if found in seen:
+                continue
+            found_entry = self._store.get(found)
+            if found_entry is None:
+                continue
+            seen.add(found)
+            out.append(
+                EntityCandidate(
+                    entry_id=found,
+                    title=next(iter(found_entry.title.values()), found),
+                )
+            )
+        return tuple(out[: self.CANDIDATE_LIMIT])
+
+    def _resolve_endpoint(
+        self,
+        name: str,
+        linked_id: str | None = None,
+        allowed: frozenset[str] = frozenset(),
+    ) -> str | None:
+        """A name to an entry id. A linked id (FR-REL-10) is honoured only
+        when it is in the candidate set and the entry still exists; a name
+        goes through the same normalization and strict matching the entity
+        hub uses (FR-REL-07). The first match in ranked order wins; two
+        distinct things sharing a name are KG-01, fixed in the sources."""
+        if linked_id is not None and linked_id in allowed:
+            linked = self._store.get(linked_id)
+            if linked is not None and linked.deleted_at is None:
+                return linked.id
         normalized = normalize(name or "")
         if not normalized:
             return None

@@ -224,3 +224,94 @@ def test_extraction_takes_the_document_not_the_caller():
 
     parameters = set(inspect.signature(ExtractRelations.execute).parameters)
     assert parameters == {"self", "document", "entry", "vocabulary", "chunks"}
+
+
+# -- candidate linking (FR-REL-10) ---------------------------------------------
+
+MEDIA = Entry(
+    id="confluence-eng:12",
+    type=EntryType.DOC,
+    title={"en": "Media Service (FastAPI + Celery)"},
+    location=Location(kind="confluence", ref={"page_id": "12"}, url="https://wiki/12"),
+    source_id="confluence-eng",
+    content_hash="hash-m",
+)
+
+
+def test_a_linked_id_resolves_a_name_that_matches_nothing():
+    # Covers: FR-REL-10
+    # "media service" is no entry's surface form, but the model linked the
+    # mention to a candidate id, and that id is a real catalog entry.
+    store, graph, extractor, use = wired(
+        {
+            "10": draft(
+                Triple(
+                    kind="depends_on",
+                    subject="media service",
+                    subject_id=MEDIA.id,
+                    object="the ledger prose",
+                    object_id=REFUNDS.id,
+                )
+            )
+        }
+    )
+    store.upsert(MEDIA)
+    graph.put_edges(
+        MEDIA.id,
+        (Edge(
+            kind="depends_on",
+            subject_entry_id=MEDIA.id,
+            object_entry_id=REFUNDS.id,
+            prov_entry_id=MEDIA.id,
+        ),),
+    )
+
+    outcome = use.execute(make_document(), PROJECT_X, VOCAB)
+
+    assert outcome.edges == 1 and outcome.rejected == 0
+    assert any(
+        e.prov_entry_id == PROJECT_X.id
+        and e.subject_entry_id == MEDIA.id
+        and e.object_entry_id == REFUNDS.id
+        for e in graph.edges
+    )
+
+
+def test_an_id_outside_the_candidates_falls_back_to_the_name_and_may_still_miss():
+    # Covers: FR-REL-10
+    store, graph, extractor, use = wired(
+        {
+            "10": draft(
+                Triple(
+                    kind="depends_on",
+                    subject="Project X",
+                    object="nowhere",
+                    object_id="confluence-eng:99",
+                )
+            )
+        }
+    )
+
+    outcome = use.execute(make_document(), PROJECT_X, VOCAB)
+
+    assert outcome.edges == 0 and outcome.rejected == 1
+
+
+def test_the_candidate_pool_offers_hubs_and_similar_entries_but_never_self():
+    # Covers: FR-REL-10
+    store, graph, extractor, use = wired()
+    store.upsert(MEDIA)
+    graph.put_edges(
+        MEDIA.id,
+        (Edge(
+            kind="depends_on",
+            subject_entry_id=MEDIA.id,
+            object_entry_id=REFUNDS.id,
+            prov_entry_id=MEDIA.id,
+        ),),
+    )
+
+    use.execute(make_document(), PROJECT_X, VOCAB)
+
+    offered = {c.entry_id for c in extractor.last_candidates}
+    assert MEDIA.id in offered and REFUNDS.id in offered and PROJECT_X.id not in offered

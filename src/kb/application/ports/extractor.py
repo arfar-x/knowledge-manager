@@ -35,12 +35,30 @@ class ExtractionDraft(BaseModel):
     triples: tuple[Triple, ...] = ()
 
 
+class EntityCandidate(BaseModel):
+    """A known entry offered to the model as a link target (FR-REL-10):
+    the graph's hubs and entries similar to the document, so a mention can
+    be linked to a real catalog entry instead of a free-text name."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    entry_id: str
+    title: str
+
+
 @runtime_checkable
 class RelationExtractor(Protocol):
     def extract(
-        self, document: SourceDocument, vocabulary: Vocabulary, *, chunks: Sequence[str] = ()
+        self,
+        document: SourceDocument,
+        vocabulary: Vocabulary,
+        *,
+        chunks: Sequence[str] = (),
+        candidates: Sequence[EntityCandidate] = (),
     ) -> ExtractionDraft:
         """Claim the relations this document states, within the vocabulary.
         `chunks` are the document's positioned excerpts, so the model can
-        report which position each claim was read from (FR-REL-03)."""
+        report which position each claim was read from (FR-REL-03).
+        `candidates` are known entries the model may link to by id
+        (FR-REL-10)."""
         ...

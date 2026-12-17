@@ -418,8 +418,9 @@ class FakeRelationExtractor:
         self._error = error
         self._errors_on = errors_on or set()
 
-    def extract(self, document: SourceDocument, vocabulary, *, chunks=()):  # noqa: ANN001, ANN002
+    def extract(self, document: SourceDocument, vocabulary, *, chunks=(), candidates=()):  # noqa: ANN001, ANN002
         self.calls.append(document.external_id)
+        self.last_candidates = candidates
         if self._error or document.external_id in self._errors_on:
             raise RuntimeError(self._error or "endpoint said no")
         if document.external_id in self._drafts:

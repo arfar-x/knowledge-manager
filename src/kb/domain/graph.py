@@ -101,6 +101,11 @@ class Triple(BaseModel):
     #: The chunk position the claim was read from, when the model reported
     #: one. Kept as given; validated below, not trusted.
     prov_position: int | None = Field(default=None, ge=1)
+    #: Catalog entry ids, when the model linked an endpoint to one of the
+    #: candidates extraction offered it (FR-REL-10). Checked against the
+    #: candidate set and the catalog before use; a name is never trusted.
+    subject_id: str | None = None
+    object_id: str | None = None
 
 
 class Vocabulary(BaseModel):
@@ -116,8 +121,9 @@ class Vocabulary(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     #: Bumped when the extraction prompt changes shape, so cached results
-    #: from the old prompt are not served under the new one.
-    prompt_version: str = "v1"
+    #: from the old prompt are not served under the new one. v2 offers the
+    #: model a candidate list and reads linked ids (FR-REL-10).
+    prompt_version: str = "v2"
     kinds: tuple[str, ...] = ()
     entity_types: tuple[str, ...] = ()
 
