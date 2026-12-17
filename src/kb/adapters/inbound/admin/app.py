@@ -350,8 +350,8 @@ def build_app(
             return _sso_page(500, "Sign-in failed", "The console hit an unexpected error; see its log.")
         try:
             caller = caller_from_claims(token.get("userinfo") or {})
-        except ValueError:
-            logger.warning("console SSO: the provider's claims could not be read")
+        except ValueError as exc:
+            logger.warning("console SSO: the provider's claims could not be read: %s", exc)
             return _sso_page(400, "Sign-in failed", "The provider's response could not be read. An operator should check the console log.")
         if not caller.operator:
             # Signed in, but not an operator: the console is for the `admin` role only.

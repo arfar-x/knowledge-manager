@@ -41,8 +41,15 @@ def caller_from_claims(claims: Mapping[str, Any]) -> Caller:
     closed to anonymous and the failure is logged (FR-AUTH-06), rather than a
     convention mismatch being absorbed in silence.
     """
-    groups = _names(claims.get("groups"))
-    roles = _names(claims.get("roles"))
+    try:
+        groups = _names(claims.get("groups"))
+        roles = _names(claims.get("roles"))
+    except ValueError:
+        # A convention mismatch is the failure (FR-AUTH-06 wants it logged);
+        # a generic line cannot be debugged from, so name both claims' shapes.
+        raise ValueError(
+            f"expected lists: groups={type(claims.get('groups')).__name__}, "
+            f"roles={type(claims.get('roles')).__name__}") from None
     return Caller(groups=frozenset(groups), roles=frozenset(roles), operator=ADMIN_ROLE in roles)
 
 
