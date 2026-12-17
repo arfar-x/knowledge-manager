@@ -24,9 +24,9 @@ const twins = (n: number) =>
 
 const CENTRE = { x: 240, y: 170 };
 
-function labelBox(l: { x: number; y: number; anchor: string; half: number }) {
+function labelBox(l: { text: string; x: number; y: number; anchor: string; half: number }) {
   const lo = l.anchor === 'start' ? l.x : l.anchor === 'end' ? l.x - l.half * 2 : l.x - l.half;
-  return { lo, hi: lo + l.half * 2, y: l.y };
+  return { text: l.text, lo, hi: lo + l.half * 2, y: l.y, yTop: l.y - 8, yBottom: l.y + 4 };
 }
 
 function viewBoxOf(v: string) {
@@ -60,7 +60,7 @@ describe('graph layout', () => {
     it(`fits the drawing in its viewBox: ${name}`, () => {
       const layout = layoutGraph(neighbors, 'Cognitive Project - Backend change');
       const box = viewBoxOf(layout.viewBox);
-      for (const l of [...layout.nodeLabels, layout.centreLabel].map(labelBox)) {
+      for (const l of [...layout.nodeLabels, layout.centreLabel, ...layout.edgeLabels].map(labelBox)) {
         expect(l.lo).toBeGreaterThanOrEqual(box.x);
         expect(l.hi).toBeLessThanOrEqual(box.right);
         expect(l.y - 8).toBeGreaterThanOrEqual(box.y);
@@ -74,4 +74,28 @@ describe('graph layout', () => {
       }
     });
   }
+
+  // The end-to-end overlap check's promise at the layout level, for every
+  // neighbour count the console can draw: no two labels' boxes overlap by
+  // more than a few pixels on both axes -- the browser check's own
+  // tolerance, since glyph boxes touch by design where lines are nudged
+  // apart. Edge labels ride the spokes, so they join the sweep too.
+  it('draws every label clear of the others at every count', () => {
+    for (let n = 1; n <= 12; n++) {
+      const layout = layoutGraph(twins(n), 'Cognitive Project - Backend change');
+      const boxes = [...layout.nodeLabels, layout.centreLabel, ...layout.edgeLabels].map(labelBox);
+      for (let i = 0; i < boxes.length; i++) {
+        for (let j = i + 1; j < boxes.length; j++) {
+          const a = boxes[i]!;
+          const b = boxes[j]!;
+          const ox = Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo);
+          const oy = Math.min(a.yBottom, b.yBottom) - Math.max(a.yTop, b.yTop);
+          expect(
+            !(ox > 4 && oy > 4),
+            `n=${n}: "${a.text}" overlaps "${b.text}" by ${ox.toFixed(1)}x${oy.toFixed(1)}px`,
+          ).toBe(true);
+        }
+      }
+    }
+  });
 });

@@ -9,8 +9,9 @@
 // ring -- never between a node and the centre, so no edge line crosses one --
 // and are nudged apart when two land on top of each other; edge labels sit
 // beside their own line at the far three-quarters, pushed away from the
-// middle of the drawing; the centre label takes the angular gap with the fewest
-// neighbours; the viewBox fits the drawn content, so the card carries no dead
+// middle of the drawing; the centre label sits below the circle, haloed so
+// the one line behind it stays legible; the viewBox fits the drawn content,
+// so the card carries no dead
 // half. Every drawn node is clickable (hit area larger than the circle,
 // pointer cursor, hover and focus feedback), tooltips carry the full title,
 // and arrowheads say which way the claim runs.
@@ -80,7 +81,7 @@ export interface GraphLayout {
   placed: Placed[];
   hidden: number;
   nodeLabels: Label[];
-  edgeLabels: { text: string; x: number; y: number }[];
+  edgeLabels: Label[];
   centreLabel: Label;
   viewBox: string;
 }
@@ -117,39 +118,20 @@ export function layoutGraph(neighbors: GraphNeighbor[], centerTitle: string): Gr
     };
   });
 
-  // Centre label: the angular gap with the fewest neighbours, at arm's length.
-  const angles = placed.map((p) => Math.atan2(p.y - CY, p.x - CX));
-  let centreLabel: Label = {
-    text: short(centerTitle, 30),
+  // Centre label: below the centre circle, haloed like the edge labels.
+  // At a dozen neighbours every angular gap is narrow, and a label reaching
+  // sideways from the circle runs into the edge-label ring -- the end-to-end
+  // run caught exactly that. Below the circle it clears every spoke's edge
+  // label at any neighbour count, and the halo keeps the one line behind it
+  // legible.
+  const centreText = short(centerTitle, 30);
+  const centreLabel: Label = {
+    text: centreText,
     x: CX,
     y: CY + 42,
     anchor: 'middle',
-    half: textWidth(short(centerTitle, 30)) / 2,
+    half: textWidth(centreText) / 2,
   };
-  if (angles.length) {
-    let best = -1;
-    let bestScore = -1;
-    for (let k = 0; k < 8; k++) {
-      const a = (Math.PI / 4) * k - Math.PI / 2;
-      const gap = Math.min(
-        ...angles.map((o) => Math.abs(Math.atan2(Math.sin(a - o), Math.cos(a - o)))),
-      );
-      if (gap > bestScore) {
-        bestScore = gap;
-        best = k;
-      }
-    }
-    const a = (Math.PI / 4) * best! - Math.PI / 2;
-    const ux = Math.cos(a);
-    const centreText = short(centerTitle, 30);
-    centreLabel = {
-      text: centreText,
-      x: CX + ux * 46,
-      y: CY + Math.sin(a) * 46 + 3,
-      anchor: Math.abs(ux) < 0.35 ? 'middle' : ux > 0 ? 'start' : 'end',
-      half: textWidth(centreText) / 2,
-    };
-  }
 
   // Nudge node labels (and the centre label) apart where their boxes touch.
   // The box depends on the anchor: a start-anchored label begins at x and
@@ -186,12 +168,28 @@ export function layoutGraph(neighbors: GraphNeighbor[], centerTitle: string): Gr
     const mx = x1 + (x2 - x1) * 0.75;
     const my = y1 + (y2 - y1) * 0.75;
     const side = -uy * (mx - CX) + ux * (my - CY) >= 0 ? 1 : -1;
+    const text = `${out ? '→' : '←'} ${neighbor.kind}`;
     return {
-      text: `${out ? '→' : '←'} ${neighbor.kind}`,
+      text,
       x: mx - uy * side * 9,
       y: my + ux * side * 9 + 3,
+      anchor: 'middle' as const,
+      half: textWidth(text) / 2,
     };
   });
+
+  // The centre label hangs below the circle, into the band the lower
+  // spokes' edge labels ride through at some neighbour counts. Push it
+  // below whichever it touches, in y order so one pass is enough: the edge
+  // labels belong to their lines and do not move, and node labels sit far
+  // enough out on the ellipse that the push cannot reach them.
+  const edgeOrdered = [...edgeLabels].sort((a, b) => a.y - b.y);
+  for (const l of edgeOrdered) {
+    const touching =
+      l.x - l.half < centreLabel.x + centreLabel.half &&
+      centreLabel.x - centreLabel.half < l.x + l.half;
+    if (touching && Math.abs(l.y - centreLabel.y) < 10) centreLabel.y = l.y + 10;
+  }
 
   // Fit the viewBox to what is drawn, hit circles included.
   const xs: number[] = [CX - 30, CX + 30];
@@ -202,7 +200,7 @@ export function layoutGraph(neighbors: GraphNeighbor[], centerTitle: string): Gr
     xs.push(lo - 4, lo + l.half * 2 + 4);
     ys.push(l.y - 8, l.y + 4);
   }
-  for (const l of edgeLabels) xs.push(l.x - 30, l.x + 30), ys.push(l.y - 8, l.y + 4);
+  for (const l of edgeLabels) xs.push(l.x - l.half - 4, l.x + l.half + 4), ys.push(l.y - 8, l.y + 4);
   const minX = Math.min(...xs) - 8;
   const minY = Math.min(...ys) - 8;
   const maxX = Math.max(...xs) + 8;
@@ -378,6 +376,10 @@ export function ForceGraph({
           y={layout.centreLabel.y}
           textAnchor={layout.centreLabel.anchor}
           className="fill-slate-300 text-[9px] font-medium"
+          stroke={HALO}
+          strokeWidth={3}
+          paintOrder="stroke"
+          strokeLinejoin="round"
         >
           {layout.centreLabel.text}
         </text>
