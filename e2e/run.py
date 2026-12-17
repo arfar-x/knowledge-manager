@@ -104,6 +104,22 @@ PAGES = [
     {"id": 103, "title": "Old runbook", "body": "<p>Restart the batch node by hand.</p>", "version": 1},
 ]
 
+#: Seven long, near-twin-titled pages (the stub ties every document to
+#: "Payment reconciliation"), which with the one page already tied to it
+#: makes the eight-neighbour ring the operator reported labels piling up
+#: on -- the count at which the old force settle did not equalise. Two
+#: titles share their first twenty-five characters, so their truncated
+#: labels are indistinguishable: the case that made labels collide.
+GRAPH_PAGES = [
+    {"id": 201, "title": "Billing gateway integration guide", "body": "<p>How charges are captured.</p>", "version": 1},
+    {"id": 202, "title": "Refund ledger design notes", "body": "<p>How credits are returned.</p>", "version": 1},
+    {"id": 203, "title": "Notification service runbook", "body": "<p>How alerts reach people.</p>", "version": 1},
+    {"id": 205, "title": "Identity and access management", "body": "<p>How accounts are granted.</p>", "version": 1},
+    {"id": 206, "title": "Feature Specification: Reporting Export", "body": "<p>Exporting reports.</p>", "version": 1},
+    {"id": 207, "title": "Feature Specification: Reporting Import", "body": "<p>Importing reports.</p>", "version": 1},
+    {"id": 208, "title": "Tagging system: bulk labels", "body": "<p>Labelling in bulk.</p>", "version": 1},
+]
+
 
 # --------------------------------------------------------------------- plumbing
 class Failure(AssertionError):
@@ -629,6 +645,33 @@ def scenario_restart() -> None:
     check(request_sync("eng-wiki", "full")["status"] == "done", "and the next request runs normally")
 
 
+def scenario_graph_shape() -> None:
+    step("11b. The graph view holds its shape at the reported eight neighbours")
+    # The restart scenario left eng-wiki declared without a vocabulary; give
+    # it one through the console's own editor, then widen the wiki so the hub
+    # carries the eight-neighbour ring the operator reported labels piling up
+    # on.
+    change = {
+        "action": "update",
+        "id": "eng-wiki",
+        "config": {
+            "enabled": True,
+            "spaces": ["ENG"],
+            "graph": {"kinds": ["related_to"], "entity_types": ["system"]},
+        },
+    }
+    preview = admin("POST", "/api/sources/preview", json={"change": change}).json()
+    check(
+        admin("POST", "/api/sources/apply", json={"change": change, "etag": preview["etag"], "confirm": True}).ok,
+        "the source gains a graph vocabulary again",
+    )
+    wiki(pages=PAGES[:2] + GRAPH_PAGES)
+    check(request_sync("eng-wiki", "full", force=True)["status"] == "done", "the wider sync runs")
+    hub = q("SELECT count(*) AS n FROM graph_edge WHERE object_entry_id = 'eng-wiki:101'")[0]["n"]
+    check(hub == 8, f"the hub carries the reported eight relations ({hub})")
+    ui("graph_layout")
+
+
 def scenario_database_restart() -> None:
     step("12. The database restarts under a running stack")
     command = os.environ.get("E2E_PG_RESTART_CMD")
@@ -680,6 +723,7 @@ SCENARIOS = [
     scenario_hand_edit,
     scenario_delete_source,
     scenario_restart,
+    scenario_graph_shape,
     scenario_database_restart,
     scenario_secrets_and_lockout,
 ]

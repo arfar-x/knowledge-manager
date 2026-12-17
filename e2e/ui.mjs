@@ -213,11 +213,48 @@ const phases = {
     await page.waitForSelector('button:has-text("Onboarding guide")', { timeout: 20000 });
     await page.click('button:has-text("Onboarding guide")');
     await page.waitForSelector('text=1 relations');
-    // The SVG tooltip carries the same text; the list row is the visible one.
-    await page.waitForSelector('li:has-text("→ related_to")');
-    await page.waitForSelector('text=— from eng-wiki:102');
+    // The edge is drawn in the SVG: its label carries the direction, and the
+    // node's tooltip (an SVG <title>: content, never a visible box) carries
+    // the excerpt the claim was made from.
+    await page.waitForSelector('svg[role=img] text:has-text("related_to")', { timeout: 20000 });
+    await page.waitForSelector('svg[role=img] title:has-text("Welcome aboard")', { timeout: 20000, state: 'attached' });
     await shot('06-graph');
-    expect(true, 'the Graph view opens a node and shows its relation with provenance');
+    expect(true, 'the Graph view opens a node and draws its relation with the excerpt it came from');
+  },
+
+  async graph_layout() {
+    // The ring the operator reported: eight neighbours of long, near-twin
+    // titles. Every drawn label's real box is measured in the browser -- the
+    // layout's promise is that no two sit on top of each other, and only the
+    // rendered page can hold it to that with real fonts and real truncation.
+    await signIn();
+    await go('Graph');
+    await page.waitForSelector('button:has-text("Payment reconciliation")', { timeout: 20000 });
+    await page.click('button:has-text("Payment reconciliation")');
+    await page.waitForSelector('text=8 relations', { timeout: 20000 });
+    await page.waitForSelector('svg[role=img] text', { timeout: 20000 });
+    const boxes = await page.$$eval('svg[role=img] text', (els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { text: (el.textContent || '').trim(), x: r.x, y: r.y, right: r.right, bottom: r.bottom };
+      }),
+    );
+    expect(boxes.length >= 9, `the whole ring is drawn, plus the centre (${boxes.length} labels)`);
+    const clashes = [];
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i];
+        const b = boxes[j];
+        const ox = Math.min(a.right, b.right) - Math.max(a.x, b.x);
+        const oy = Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y);
+        // A couple of px is glyph boxes touching, not a collision: the layout
+        // deliberately puts nudged-apart lines 10px apart.
+        if (ox > 4 && oy > 4) clashes.push(`"${a.text}" x "${b.text}"`);
+      }
+    }
+    expect(clashes.length === 0, `no two labels overlap: ${clashes.join('; ')}`);
+    await shot('06b-graph-dense');
+    expect(true, 'the dense ring draws without a single overlapping label');
   },
 
   async issues() {
