@@ -110,7 +110,11 @@ def test_the_admin_console_is_separate_opt_in_and_holds_no_source_credentials(se
     assert environment["ADMIN_TOKEN"] == "${ADMIN_TOKEN:-}"
     with pytest.raises(MissingSetting):
         AdminSettings.from_env({})
-    assert "no-new-privileges:true" in admin["security_opt"]
+    # The capabilities still go; no-new-privileges does not: some runtimes
+    # (snap Docker on old kernels) EPERM every exec under it, and the console
+    # must start on those too.
+    assert admin["cap_drop"] == ["ALL"] and admin["cap_add"] == ["DAC_OVERRIDE"]
+    assert "no-new-privileges:true" not in admin.get("security_opt", [])
     assert "/health" in " ".join(admin["healthcheck"]["test"])
 
 

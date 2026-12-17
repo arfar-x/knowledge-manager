@@ -202,7 +202,10 @@ services:
     user: "${CONTAINER_USER:-0:0}"
     cap_drop: [ALL]
     cap_add: [DAC_OVERRIDE]
-    security_opt: ["no-new-privileges:true"]
+    # No no-new-privileges here on purpose: some runtimes (snap Docker on an
+    # old kernel) return EPERM for every exec under that flag, and the console
+    # would not start at all. The image's own USER is nobody; compose raises it
+    # to root only to write the host-owned sources file.
     environment:
       DATABASE_URL: postgresql://kb_admin:${ADMIN_DB_PASSWORD:-}@kb-db:5432/${POSTGRES_DB:-kb}
       SOURCES_FILE: /opt/kb/config/sources.yaml
