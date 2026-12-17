@@ -32,73 +32,15 @@ How a question moves through `kb`: the scheduler writes the catalog and the
 derived graph, the MCP server reads both, and the client reads the source
 live -- `kb` itself never holds the document body.
 
-```plantuml
-skinparam RectangleBackgroundColor #ffffff
-skinparam RectangleBorderColor #787878
-skinparam RectangleFontColor #1e1e1e
-skinparam ComponentBackgroundColor #ffffff
-skinparam ComponentBorderColor #787878
-skinparam ComponentFontColor #1e1e1e
-skinparam ClassBackgroundColor #ffffff
-skinparam ClassBorderColor #787878
-skinparam ClassFontColor #1e1e1e
-skinparam UsecaseBackgroundColor #ffffff
-skinparam UsecaseBorderColor #787878
-skinparam UsecaseFontColor #1e1e1e
-skinparam DatabaseBackgroundColor #ffffff
-skinparam DatabaseBorderColor #787878
-skinparam DatabaseFontColor #1e1e1e
-skinparam NodeBackgroundColor #ffffff
-skinparam NodeBorderColor #787878
-skinparam NodeFontColor #1e1e1e
-skinparam ActorBackgroundColor #ffffff
-skinparam ActorBorderColor #787878
-skinparam ActorFontColor #1e1e1e
-skinparam StateBackgroundColor #ffffff
-skinparam StateBorderColor #787878
-skinparam StateFontColor #1e1e1e
-skinparam ArtifactBackgroundColor #ffffff
-skinparam ArtifactBorderColor #787878
-skinparam ArtifactFontColor #1e1e1e
-skinparam CloudBackgroundColor #ffffff
-skinparam CloudBorderColor #787878
-skinparam CloudFontColor #1e1e1e
-skinparam FolderBackgroundColor #ffffff
-skinparam FolderBorderColor #787878
-skinparam FolderFontColor #1e1e1e
-skinparam PackageBackgroundColor #ffffff
-skinparam PackageBorderColor #787878
-skinparam DefaultFontColor #1e1e1e
-skinparam ArrowColor #787878
-skinparam ArrowFontColor #1e1e1e
-skinparam NoteBackgroundColor #e8e8e8
-skinparam NoteBorderColor #787878
-skinparam NoteFontColor #1e1e1e
-skinparam stereotypeABackgroundColor #c8d4ed
-skinparam stereotypeABorderColor #787878
-skinparam stereotypeCBackgroundColor #c8d4ed
-skinparam stereotypeCBorderColor #787878
-skinparam stereotypeEBackgroundColor #c8d4ed
-skinparam stereotypeEBorderColor #787878
-skinparam stereotypeIBackgroundColor #c8d4ed
-skinparam stereotypeIBorderColor #787878
-
-left to right direction
-
-rectangle "Sources\nConfluence · Jira · GitLab" as S
-rectangle "Scheduler\nsync + summarize" as Y
-database "Catalog\nPostgres" as C
-database "Graph\nchunks + edges\n(derived at sync)" as G
-rectangle "MCP server\nkb_search · kb_get\nkb_entity · kb_related" as M
-actor "Client / agent" as A
-
-S --> Y
-Y --> C
-Y ..> G : derived at sync
-C --> M
-G --> M
-M --> A
-A ..> S : reads live, as the user
+```mermaid
+flowchart LR
+    S["📄 Sources<br/>Confluence · Jira · GitLab"] --> Y["⚙️ Scheduler<br/>sync + summarize"]
+    Y --> C[("🗃️ Catalog<br/>Postgres")]
+    Y -. "derived at sync" .-> G[("🕸️ Graph<br/>chunks + edges")]
+    C --> M["🔌 MCP server<br/>kb_search · kb_get<br/>kb_entity · kb_related"]
+    G --> M
+    M --> A["🤖 Client / agent"]
+    A -. "reads live, as the user" .-> S
 ```
 
 ### ⏱️ How it stays fresh
@@ -106,69 +48,13 @@ A ..> S : reads live, as the user
 Every freshness mechanism funnels through one path -- the figure shows the
 fan-in, the paragraph below the rule.
 
-```plantuml
-skinparam RectangleBackgroundColor #ffffff
-skinparam RectangleBorderColor #787878
-skinparam RectangleFontColor #1e1e1e
-skinparam ComponentBackgroundColor #ffffff
-skinparam ComponentBorderColor #787878
-skinparam ComponentFontColor #1e1e1e
-skinparam ClassBackgroundColor #ffffff
-skinparam ClassBorderColor #787878
-skinparam ClassFontColor #1e1e1e
-skinparam UsecaseBackgroundColor #ffffff
-skinparam UsecaseBorderColor #787878
-skinparam UsecaseFontColor #1e1e1e
-skinparam DatabaseBackgroundColor #ffffff
-skinparam DatabaseBorderColor #787878
-skinparam DatabaseFontColor #1e1e1e
-skinparam NodeBackgroundColor #ffffff
-skinparam NodeBorderColor #787878
-skinparam NodeFontColor #1e1e1e
-skinparam ActorBackgroundColor #ffffff
-skinparam ActorBorderColor #787878
-skinparam ActorFontColor #1e1e1e
-skinparam StateBackgroundColor #ffffff
-skinparam StateBorderColor #787878
-skinparam StateFontColor #1e1e1e
-skinparam ArtifactBackgroundColor #ffffff
-skinparam ArtifactBorderColor #787878
-skinparam ArtifactFontColor #1e1e1e
-skinparam CloudBackgroundColor #ffffff
-skinparam CloudBorderColor #787878
-skinparam CloudFontColor #1e1e1e
-skinparam FolderBackgroundColor #ffffff
-skinparam FolderBorderColor #787878
-skinparam FolderFontColor #1e1e1e
-skinparam PackageBackgroundColor #ffffff
-skinparam PackageBorderColor #787878
-skinparam DefaultFontColor #1e1e1e
-skinparam ArrowColor #787878
-skinparam ArrowFontColor #1e1e1e
-skinparam NoteBackgroundColor #e8e8e8
-skinparam NoteBorderColor #787878
-skinparam NoteFontColor #1e1e1e
-skinparam stereotypeABackgroundColor #c8d4ed
-skinparam stereotypeABorderColor #787878
-skinparam stereotypeCBackgroundColor #c8d4ed
-skinparam stereotypeCBorderColor #787878
-skinparam stereotypeEBackgroundColor #c8d4ed
-skinparam stereotypeEBorderColor #787878
-skinparam stereotypeIBackgroundColor #c8d4ed
-skinparam stereotypeIBorderColor #787878
-
-rectangle "Incremental runs\non a cadence" as I
-rectangle "Nightly full pass\ncatches deletions" as N
-rectangle "Refresh queue\nentries people open" as Q
-rectangle "GitLab push events\noptional" as W
-rectangle "Reconcile\nthe single write funnel" as R
-database "Catalog" as C
-
-I --> R
-N --> R
-Q --> R
-W --> R
-R --> C
+```mermaid
+flowchart LR
+    I["🔁 Incremental runs<br/>on a cadence"] --> R{{"♻️ Reconcile"}}
+    N["🌙 Nightly full pass<br/>catches deletions"] --> R
+    Q["📥 Refresh queue<br/>entries people open"] --> R
+    W["⚡ GitLab push events<br/>optional"] --> R
+    R --> C[("🗃️ Catalog")]
 ```
 
 Every freshness mechanism funnels through one path, so there is a single definition
