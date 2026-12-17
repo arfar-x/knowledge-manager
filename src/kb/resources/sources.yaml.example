@@ -39,6 +39,17 @@ sources:
     spaces: [ENG]
     type_from_labels: { kb-glossary: term, kb-product: product, kb-team: team, spec-draft: spec, spec-approved: spec }
     exclude_labels: [archive, draft]
+    # The graph's relation vocabulary for this source, said here because the
+    # graph is decided per source (`defaults` refuses it). Kinds are the only
+    # relation kinds the extractor may state about this source's documents --
+    # a closed list, because kinds are the graph's query language and part of
+    # the extraction cache key; a triple with any other kind is rejected and
+    # counted, never stored. Names are single tokens. Entity types say what
+    # counts as an endpoint. Omit the block (or leave kinds empty) and the
+    # source extracts no relations; changing the list re-extracts the source.
+    # graph:
+    #   kinds: [depends_on, part_of, related_to]   # the edge types allowed
+    #   entity_types: [service, project, team]     # what endpoints are
 
   # Epics as product context. Most issues are work items, not knowledge, so the
   # query is deliberately narrow.
