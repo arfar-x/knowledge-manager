@@ -91,7 +91,8 @@ docker compose --profile cli run --rm kb-cli sync --source <id>
 docker compose --profile cli run --rm kb-cli status
 ```
 
-📖 Next: the [operator's guide](docs/OPERATOR_GUIDE.md) and every variable in
+📖 Next: the [deployment runbook](docs/RUNBOOK.md), the
+[operator's guide](docs/OPERATOR_GUIDE.md) and every variable in
 [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).
 
 > [!WARNING]
@@ -152,7 +153,7 @@ src/kb/
   resources/       📄 the sources.yaml template
 frontend/          🖥️ the admin console's web app (built into its own image only)
 specs/             📜 the requirements, one directory per capability; source of truth
-docs/              📚 OPERATOR_GUIDE.md, CONFIGURATION.md, SSO.md
+docs/              📚 RUNBOOK.md, OPERATOR_GUIDE.md, CONFIGURATION.md, SSO.md
 tests/  e2e/       ✅ unit + integration tests; the end-to-end run
 compose.yaml  compose.test.yaml  Dockerfile  .env.example
 ```
@@ -178,7 +179,7 @@ One Dockerfile, two targets, one environment resolved from `uv.lock`:
 
 <div align="center">
 
-📜 [Specs](specs/) · 📖 [Operator guide](docs/OPERATOR_GUIDE.md) · ⚙️ [Configuration](docs/CONFIGURATION.md) · 🎭 [End-to-end](e2e/README.md) · 🤝 [Agent conventions](AGENTS.md)
+📜 [Specs](specs/) · 🚀 [Runbook](docs/RUNBOOK.md) · 📖 [Operator guide](docs/OPERATOR_GUIDE.md) · ⚙️ [Configuration](docs/CONFIGURATION.md) · 🎭 [End-to-end](e2e/README.md) · 🤝 [Agent conventions](AGENTS.md)
 
 <sub>Built so the catalog finds it, and the source remains the truth. 🧭</sub>
 
