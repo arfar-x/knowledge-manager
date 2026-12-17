@@ -6,6 +6,7 @@ import type { RunSummary } from '../../api/types';
 import { useConsole } from '../../components/ConsoleContext';
 import { Badge, StatusBadge, TriggerBadge } from '../../components/ui/Badge';
 import { Empty, Loading, LoadError, Page } from '../../components/ui/Page';
+import { Pagination } from '../../components/ui/Pagination';
 import { button, card, input } from '../../components/ui/styles';
 import { downloadJson, formatDateTime, formatDuration } from '../../lib/format';
 import { useResource } from '../../lib/useResource';
@@ -19,7 +20,6 @@ const MECHANISMS = [
   ['lazy_refresh', 'Lazy refresh'],
   ['purge', 'Purge'],
 ] as const;
-const PAGE = 50;
 
 export function RunsView({ openRunId, onOpenRun, onCloseRun }: { openRunId: number | null; onOpenRun: (id: number) => void; onCloseRun: () => void }) {
   const { overview } = useConsole();
@@ -27,34 +27,35 @@ export function RunsView({ openRunId, onOpenRun, onCloseRun }: { openRunId: numb
   const [status, setStatus] = useState<(typeof STATUSES)[number]>('all');
   const [source, setSource] = useState('');
   const [mechanism, setMechanism] = useState('');
+  const [pageSize, setPageSize] = useState(50);
   const [more, setMore] = useState<RunSummary[]>([]);
   const [exhausted, setExhausted] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
 
   const filters = { source, status: status === 'all' ? '' : status, mode: mechanism };
   const first = useResource(
-    () => api.runs({ ...filters, limit: PAGE }),
-    [status, source, mechanism],
+    () => api.runs({ ...filters, limit: pageSize }),
+    [status, source, mechanism, pageSize],
     (data) => (data?.runs.some((r) => r.status === 'running') ? 3000 : 15000),
   );
 
   useEffect(() => {
     setMore([]);
     setExhausted(false);
-  }, [status, source, mechanism]);
+  }, [status, source, mechanism, pageSize]);
 
   const head = first.data?.runs ?? [];
   const seen = new Set(head.map((r) => r.id));
   const runs = [...head, ...more.filter((r) => !seen.has(r.id))];
   const cursor = runs.length ? runs[runs.length - 1]!.id : null;
-  const canLoadMore = !exhausted && (first.data?.next_before != null || more.length > 0) && runs.length >= PAGE;
+  const canLoadMore = !exhausted && (first.data?.next_before != null || more.length > 0) && runs.length >= pageSize;
 
   const loadMore = async () => {
     setLoadingMore(true);
     try {
-      const page = await api.runs({ ...filters, before: cursor, limit: PAGE });
+      const page = await api.runs({ ...filters, before: cursor, limit: pageSize });
       setMore((current) => [...current, ...page.runs]);
-      if (page.runs.length < PAGE) setExhausted(true);
+      if (page.runs.length < pageSize) setExhausted(true);
     } finally {
       setLoadingMore(false);
     }
@@ -178,13 +179,19 @@ export function RunsView({ openRunId, onOpenRun, onCloseRun }: { openRunId: numb
               </tbody>
             </table>
           </div>
-          {canLoadMore ? (
-            <div className="border-t border-slate-800 p-3 text-center">
-              <button type="button" className={button.secondary} onClick={loadMore} disabled={loadingMore}>
-                {loadingMore ? 'Loading…' : 'Load older runs'}
-              </button>
-            </div>
-          ) : null}
+          <div className="border-t border-slate-800 p-3">
+            <Pagination
+              from={1}
+              to={runs.length}
+              total={null}
+              pageSize={pageSize}
+              onPageSize={setPageSize}
+              page={null}
+              pages={null}
+              onNext={loadMore}
+              nextDisabled={!canLoadMore || loadingMore}
+            />
+          </div>
         </div>
       )}
 

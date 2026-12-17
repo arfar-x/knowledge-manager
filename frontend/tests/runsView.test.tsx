@@ -54,6 +54,15 @@ describe('RunsView', () => {
     expect(onOpenRun).toHaveBeenCalledWith(7);
   });
 
+  it('asks the server for the chosen page size', async () => {
+    const { calls } = mockFetch(routes());
+    view();
+    await screen.findByText('#7');
+    expect(calls.some((c) => c.path.includes('limit=50'))).toBe(true);
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Rows per page' }), '10');
+    await waitFor(() => expect(calls.some((c) => c.path.includes('limit=10'))).toBe(true));
+  });
+
   it('filters by status and asks the server with the filter', async () => {
     const { calls } = mockFetch(routes({ 'GET /api/runs': { body: { runs: [runFixture({ id: 7, status: 'error' })], next_before: null } } }));
     view();
