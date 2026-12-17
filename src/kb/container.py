@@ -214,6 +214,8 @@ class AdminContainer:
     #: `RelatedContext` over it for the console's relation panel.
     graph: Any = None
     related: Any = None
+    #: `SearchCatalog` wired exactly as the model-facing door's (FR-ADM-24).
+    search: Any = None
     #: Room for what later parts of the console add.
     extras: dict[str, Any] = field(default_factory=dict)
 
@@ -246,6 +248,7 @@ def build_admin(settings: Settings | None = None) -> AdminContainer:
     from kb.application.use_cases.manage_forms import ManageForms
     from kb.application.use_cases.related_context import RelatedContext
     from kb.application.use_cases.request_sync import RequestSync
+    from kb.application.use_cases.search_catalog import SearchCatalog
 
     settings = settings or Settings.from_env()
     store = PostgresEntryStore.connect(settings.database_url)
@@ -276,6 +279,9 @@ def build_admin(settings: Settings | None = None) -> AdminContainer:
         ),
         graph=graph,
         related=RelatedContext(store, graph),
+        search=SearchCatalog(
+            store, clock, default_limit=settings.default_limit, stale_after=settings.stale_after
+        ),
         sources_editor=EditSources(
             FileSourcesFile(Path(settings.sources_file)),
             RuamelSourceEditor(),

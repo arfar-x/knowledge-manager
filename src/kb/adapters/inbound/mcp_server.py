@@ -53,23 +53,6 @@ requires a graph call.
 """
 
 
-def _hit_payload(hit: Any) -> dict[str, Any]:
-    return {
-        "id": hit.entry.id,
-        "type": hit.entry.type.value,
-        "title": dict(hit.entry.title),
-        "summary": dict(hit.entry.summary),
-        "owner_team": hit.entry.owner_team,
-        "tags": list(hit.entry.tags),
-        "url": hit.entry.location.url,
-        # The ready-made next call. Without it a smaller model has to work out
-        # which tool reads a wiki page versus an issue, which is the most
-        # likely way a two-step retrieval goes wrong.
-        "fetch": hit.fetch_hint,
-        "stale": hit.stale,
-    }
-
-
 #: fastmcp takes only a docstring's summary line as the tool description, so
 #: anything a model must know to call the tool correctly is passed explicitly
 #: here. (Per-argument help still comes from the docstring's Args section,
@@ -204,7 +187,7 @@ def build_app(
             logger.exception("kb_search failed")
             return {"error": {"type": "catalog_unavailable", "message": str(exc).strip()}}
         return {
-            "hits": [_hit_payload(hit) for hit in result.hits],
+            "hits": [hit.tool_payload() for hit in result.hits],
             "queries": list(result.queries),
             "notes": list(result.notes),
         }

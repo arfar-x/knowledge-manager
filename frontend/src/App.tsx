@@ -13,6 +13,7 @@ import { IssuesView } from './features/issues/IssuesView';
 import { OverviewView } from './features/overview/OverviewView';
 import { RunsView } from './features/runs/RunsView';
 import { SchedulesView } from './features/schedules/SchedulesView';
+import { SearchView } from './features/search/SearchView';
 import { SourcesView } from './features/sources/SourcesView';
 import { TriggerSyncModal } from './features/sync/TriggerSyncModal';
 import { useRoute } from './lib/route';
@@ -64,6 +65,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         {current === 'forms' && <FormsView param={route.param} onNavigate={navigate} />}
         {current === 'schedules' && <SchedulesView onNavigate={navigate} />}
         {current === 'reports' && <RunsView openRunId={runId} onOpenRun={openRun} onCloseRun={() => navigate('reports')} />}
+        {current === 'search' && <SearchView />}
         {current === 'graph' && <GraphView param={route.param} onNavigate={navigate} />}
         {current === 'issues' && <IssuesView onOpenRun={openRun} onWriteRecord={(query) => navigate('forms', `new:${query}`)} />}
       </main>

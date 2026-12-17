@@ -7,6 +7,7 @@ import {
   Layers,
   LogOut,
   RefreshCw,
+  Search,
   Server,
   Share2,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ export const NAV = [
   { id: 'forms', label: 'Form records', icon: FileText },
   { id: 'schedules', label: 'Schedules', icon: Calendar },
   { id: 'reports', label: 'Reports', icon: FileCheck },
+  { id: 'search', label: 'Search', icon: Search },
   { id: 'graph', label: 'Graph', icon: Share2 },
   { id: 'issues', label: 'Issues', icon: AlertTriangle },
 ] as const;

@@ -7,6 +7,7 @@ browser do. The rest proves the read models say what the run history says.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -15,6 +16,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from kb.adapters.inbound.admin import AdminServices, build_app
+from kb.adapters.inbound import mcp_server
 from kb.adapters.inbound.admin.auth import COOKIE, Auth
 from kb.adapters.outbound.source_factory import BUILDABLE_KINDS, missing_credentials
 from kb.adapters.outbound.sources_editor import RuamelSourceEditor
@@ -25,9 +27,13 @@ from kb.application.use_cases.edit_sources import EditSources
 from kb.application.use_cases.get_entry import GetEntry
 from kb.application.use_cases.manage_forms import ManageForms
 from kb.application.use_cases.request_sync import RequestSync
+from kb.application.use_cases.search_catalog import SearchCatalog
 from kb.application.ports.sync_queue import RequestStatus, SyncRequest
 from kb.config import AdminSettings, MissingSetting
+from kb.domain.entry import Entry, EntryType, Location
 from kb.domain.runs import RunStatus, Trigger
+from kb.domain.visibility import SourceAccess
+from tests.adapters.test_mcp_server import StubContainer
 from tests.application.fakes import (
     FakeClock,
     FakeEntryStore,
@@ -929,3 +935,110 @@ def test_an_enabled_source_cannot_have_its_entries_retired_behind_its_back(clien
     # Covers: FR-ADM-16
     refused = client.post("/api/sources/confluence-eng/retire", headers=CSRF)
     assert refused.status_code == 400 and "still enabled" in refused.json()["error"]["message"]
+
+
+# -- the console's copy of the search tool (FR-ADM-24) --------------------------
+
+SEARCH_ENTRY = Entry(
+    id="confluence-eng:7",
+    type=EntryType.DOC,
+    title={"en": "Refund ledger design notes"},
+    summary={"en": "How credits are returned to a payer."},
+    keywords=("refund", "ledger"),
+    tags=("payments",),
+    location=Location(kind="confluence", ref={"page_id": "7"}, url="https://wiki/7"),
+    source_id="confluence-eng",
+    last_seen_at=NOW - timedelta(hours=1),
+)
+
+SEARCH_ARGUMENTS = {"queries": ["how are credits returned"], "catalog_queries": ["refund ledger"]}
+
+
+def search_store(*, restricted: bool) -> FakeEntryStore:
+    store = FakeEntryStore()
+    store.upsert(SEARCH_ENTRY)
+    if restricted:
+        # The tool's anonymous caller cannot see a group-restricted source; the
+        # operator's scope can (FR-GRV-03).
+        store.apply_visibility({"confluence-eng": SourceAccess(groups=["eng"])}, at=NOW)
+    return store
+
+
+def tool_search(store: FakeEntryStore, arguments: dict) -> dict:
+    """What `kb_search` itself hands back, over the same store."""
+    app = mcp_server.build_app(StubContainer(store))
+    tools = {tool.name: tool for tool in asyncio.run(app.list_tools())}
+    return asyncio.run(tools["kb_search"].run(arguments)).structured_content
+
+
+def signed_in(client) -> None:
+    assert client.post("/api/session", json={"token": TOKEN}, headers=CSRF).status_code == 200
+
+
+@pytest.fixture()
+def search_client(world):
+    store = search_store(restricted=True)
+    world.search = SearchCatalog(store, FakeClock(NOW))
+    client = make_client(world)
+    signed_in(client)
+    return client, store
+
+
+def test_console_search_returns_exactly_what_the_tool_returns(search_client):
+    # Covers: FR-ADM-24
+    client, _ = search_client
+    response = client.post("/api/search", json=SEARCH_ARGUMENTS, headers=CSRF)
+    assert response.status_code == 200
+    # The payload spelled out here, not copied from the code: the tool's own
+    # shape is the promise, hit for hit and field for field.
+    assert response.json() == {
+        "hits": [
+            {
+                "id": "confluence-eng:7",
+                "type": "doc",
+                "title": {"en": "Refund ledger design notes"},
+                "summary": {"en": "How credits are returned to a payer."},
+                "owner_team": None,
+                "tags": ["payments"],
+                "url": "https://wiki/7",
+                "fetch": {"tool": "confluence_get_page", "args": {"page_id": "7"}},
+                "stale": False,
+            }
+        ],
+        "queries": ["how are credits returned", "refund ledger"],
+        "notes": [],
+    }
+
+
+def test_the_two_doors_agree_hit_for_hit(world):
+    # Covers: FR-ADM-24
+    store = search_store(restricted=False)
+    world.search = SearchCatalog(store, FakeClock(NOW))
+    client = make_client(world)
+    signed_in(client)
+    response = client.post("/api/search", json=SEARCH_ARGUMENTS, headers=CSRF)
+    assert response.json() == tool_search(store, SEARCH_ARGUMENTS)
+
+
+def test_console_search_sees_what_the_tools_anonymous_caller_cannot(search_client):
+    # Covers: FR-ADM-24
+    client, store = search_client
+    response = client.post("/api/search", json=SEARCH_ARGUMENTS, headers=CSRF)
+    assert [hit["id"] for hit in response.json()["hits"]] == ["confluence-eng:7"]
+    assert tool_search(store, SEARCH_ARGUMENTS)["hits"] == []
+
+
+def test_console_search_refuses_like_the_tool_does(search_client):
+    # Covers: FR-ADM-24
+    client, _ = search_client
+    missing = client.post("/api/search", json={"queries": ["refund"]}, headers=CSRF)
+    assert missing.status_code == 400
+    assert "catalog_queries is required" in missing.json()["error"]["message"]
+    blank = client.post(
+        "/api/search", json={"queries": ["refund"], "catalog_queries": ["  "]}, headers=CSRF
+    )
+    assert blank.status_code == 400
+    bad_type = client.post("/api/search", json=SEARCH_ARGUMENTS | {"types": ["nope"]}, headers=CSRF)
+    assert bad_type.status_code == 400
+    not_a_list = client.post("/api/search", json=SEARCH_ARGUMENTS | {"tags": "payments"}, headers=CSRF)
+    assert not_a_list.status_code == 400

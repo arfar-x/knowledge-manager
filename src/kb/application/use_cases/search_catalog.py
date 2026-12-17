@@ -48,6 +48,25 @@ class SearchHit(BaseModel):
     def fetch_hint(self) -> dict[str, Any] | None:
         return fetch_hint_for(self.entry.id, self.entry.location, has_content=self.has_content)
 
+    def tool_payload(self) -> dict[str, Any]:
+        """The payload `kb_search` hands back, and the only definition of it:
+        the console's search shows an operator exactly what a tool call returns
+        (FR-ADM-24), so both doors project through this one method."""
+        return {
+            "id": self.entry.id,
+            "type": self.entry.type.value,
+            "title": dict(self.entry.title),
+            "summary": dict(self.entry.summary),
+            "owner_team": self.entry.owner_team,
+            "tags": list(self.entry.tags),
+            "url": self.entry.location.url,
+            # The ready-made next call. Without it a smaller model has to work out
+            # which tool reads a wiki page versus an issue, which is the most
+            # likely way a two-step retrieval goes wrong.
+            "fetch": self.fetch_hint,
+            "stale": self.stale,
+        }
+
 
 class SearchResult(BaseModel):
     """The MCP tool serializes this straight to its caller, which is why it is

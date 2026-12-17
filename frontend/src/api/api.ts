@@ -16,6 +16,8 @@ import type {
   RunLines,
   RunsResponse,
   SchedulesResponse,
+  SearchRequest,
+  SearchResponse,
   SourceChange,
   SourcesResponse,
   SyncMode,
@@ -67,6 +69,7 @@ export const api = {
   runLines: (id: number) => get<RunLines>(`/api/runs/${id}/lines`),
   issues: () => get<IssuesResponse>('/api/issues'),
   gaps: (limit = 50) => get<{ gaps: Gap[] }>(`/api/gaps${query({ limit })}`),
+  search: (body: SearchRequest) => post<SearchResponse>('/api/search', body),
   check: () => post<CheckResponse>('/api/check'),
 
   requestSync: (body: { source_id: string; mode: SyncMode; dry_run: boolean; force: boolean }) =>

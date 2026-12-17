@@ -94,6 +94,9 @@ class AdminServices:
     graph: Any = None
     #: `RelatedContext`, called with the operator's scope (FR-GRV-03).
     related: Any = None
+    #: `SearchCatalog` (FR-ADM-24): the console's copy of `kb_search`, so an
+    #: operator can see exactly what a tool call returns. None unwired.
+    search: Any = None
     extras: dict[str, Any] = field(default_factory=dict)
 
 
@@ -620,6 +623,54 @@ def build_app(
             raise InvalidRequest("limit must be a number") from exc
         return _json({"gaps": services.store.top_misses(limit=limit)})
 
+    # -- the console's copy of the search tool (FR-ADM-24) ----------------------
+    # Same use case, same payload, the operator's scope like every other
+    # catalog read here: an operator inspects what an agent's `kb_search`
+    # would return, without holding a token for the model-facing door.
+
+    def _string_list(payload: Mapping[str, Any], name: str) -> list[str]:
+        value = payload.get(name)
+        if value is None:
+            return []
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise InvalidRequest(f"{name} must be a list of strings")
+        return value
+
+    async def search(request: Request) -> Response:
+        if services.search is None:
+            return _error(503, "search_unavailable", "the search use case is not wired")
+        payload = await _body(request)
+        catalog = [q for q in _string_list(payload, "catalog_queries") if q.strip()]
+        if not catalog:
+            # The tool refuses a search that cannot reach the catalog; the
+            # console refuses it the same way, with the same reason.
+            raise InvalidRequest(
+                "catalog_queries is required: pass the same question rewritten in the "
+                f"catalog's language ({' and '.join(services.languages)}), then search again."
+            )
+        try:
+            parsed_types = [EntryType(t) for t in _string_list(payload, "types")]
+        except ValueError as exc:
+            raise InvalidRequest(str(exc)) from exc
+        limit = payload.get("limit")
+        if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool)):
+            raise InvalidRequest("limit must be a number")
+        queries = _string_list(payload, "queries")
+        result = services.search.execute(
+            [*queries, *catalog],
+            types=parsed_types,
+            tags=_string_list(payload, "tags"),
+            limit=limit,
+            caller=Caller.operator_tool(),
+        )
+        return _json(
+            {
+                "hits": [hit.tool_payload() for hit in result.hits],
+                "queries": list(result.queries),
+                "notes": list(result.notes),
+            }
+        )
+
     # -- the graph view (specs/009-knowledge-graph) ---------------------------
     # Read-only by design (FR-GRV-04): every route is a GET, the console's
     # database role cannot write the graph tables, and there is no route that
@@ -1010,6 +1061,7 @@ def build_app(
         Route("/api/runs/{run_id}/lines", api(run_lines)),
         Route("/api/issues", api(issues)),
         Route("/api/gaps", api(gaps)),
+        Route("/api/search", api(search), methods=["POST"]),
         Route("/api/graph/top", api(graph_top)),
         Route("/api/graph/nodes/{entry_id}", api(graph_node)),
         Route("/api/graph/nodes/{entry_id}/relations", api(graph_relations)),

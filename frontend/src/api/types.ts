@@ -355,3 +355,35 @@ export interface GraphRelationsResponse {
 export interface GraphChunksResponse {
   chunks: { position: number; text: string }[];
 }
+
+// -- the console's copy of the search tool (FR-ADM-24) -------------------------
+// The payload `kb_search` hands back, field for field: the console shows an
+// operator exactly what a tool call returns.
+
+export interface SearchHit {
+  id: string;
+  type: string;
+  title: Record<string, string>;
+  summary: Record<string, string>;
+  owner_team: string | null;
+  tags: string[];
+  url: string;
+  fetch: Record<string, unknown> | null;
+  stale: boolean;
+}
+
+export interface SearchResponse {
+  hits: SearchHit[];
+  queries: string[];
+  notes: string[];
+}
+
+// A type alias, not an interface: the API client's body is a `Record`, and an
+// interface would need an index signature it does not want.
+export type SearchRequest = {
+  queries: string[];
+  catalog_queries: string[];
+  types?: string[];
+  tags?: string[];
+  limit?: number;
+};
