@@ -8,6 +8,7 @@ import {
   LogOut,
   RefreshCw,
   Server,
+  Share2,
 } from 'lucide-react';
 
 import { formatDateTime } from '../lib/format';
@@ -21,6 +22,7 @@ export const NAV = [
   { id: 'forms', label: 'Form records', icon: FileText },
   { id: 'schedules', label: 'Schedules', icon: Calendar },
   { id: 'reports', label: 'Reports', icon: FileCheck },
+  { id: 'graph', label: 'Graph', icon: Share2 },
   { id: 'issues', label: 'Issues', icon: AlertTriangle },
 ] as const;
 

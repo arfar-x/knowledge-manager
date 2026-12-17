@@ -224,8 +224,8 @@ def ui(phase: str, arg: str = "") -> None:
         raise Failure(f"browser phase {phase!r} failed (screenshot: {WORK}/FAIL-{phase}.png)")
 
 
-def request_sync(source: str, mode: str = "incremental", dry_run: bool = False, timeout: float = 90.0) -> dict:
-    reply = admin("POST", "/api/sync", json={"source_id": source, "mode": mode, "dry_run": dry_run, "force": False})
+def request_sync(source: str, mode: str = "incremental", dry_run: bool = False, force: bool = False, timeout: float = 90.0) -> dict:
+    reply = admin("POST", "/api/sync", json={"source_id": source, "mode": mode, "dry_run": dry_run, "force": force})
     check(reply.status_code == 202, f"POST /api/sync {source} {mode}{' (dry)' if dry_run else ''} is accepted")
     request_id = reply.json()["request_id"]
 
@@ -420,6 +420,25 @@ def scenario_enable_and_sync() -> None:
     )[0]
     check((first["created"], first["content_stored"], first["status"]) == (3, 3, "success"), "enabling a source starts its first sync by itself: 3 created, 3 texts kept")
 
+    # Give the source a graph vocabulary through the console's own editor:
+    # from here on, a sync extracts relations from the documents it (re)writes.
+    change = {
+        "action": "update",
+        "id": "eng-wiki",
+        "config": {
+            "enabled": True,
+            "store_raw_content": True,
+            "spaces": ["ENG"],
+            "graph": {"kinds": ["related_to"], "entity_types": ["system"]},
+        },
+    }
+    preview = admin("POST", "/api/sources/preview", json={"change": change}).json()
+    check(
+        admin("POST", "/api/sources/apply", json={"change": change, "etag": preview["etag"], "confirm": True}).ok,
+        "the source gains a graph vocabulary",
+    )
+    check("related_to" in SOURCES.read_text(encoding="utf-8"), "the vocabulary is on disk")
+
     pages = [dict(p) for p in PAGES]
     pages[1].update(version=2, body="<p>Welcome aboard. Laptops are issued on day one. Badges come from the front desk.</p>")
     wiki(pages=pages)
@@ -434,6 +453,35 @@ def scenario_enable_and_sync() -> None:
     check((run["updated"], run["unchanged"], run["status"]) == (1, 2, "success"), "the full sync updated the one page that changed and left two alone")
     check(q("SELECT source_version FROM entry WHERE id = 'eng-wiki:102'")[0]["source_version"] == "2", "the entry is now at version 2")
     ui("reports")
+
+    # A forced full sync rewrites every document, so every one is extracted.
+    # The stub ties each document to "Payment reconciliation"; the anchor's
+    # own self-claim is rejected, so exactly two edges remain.
+    check(request_sync("eng-wiki", "full", force=True)["status"] == "done", "a forced full sync runs")
+    edges = q("SELECT kind, subject_entry_id, object_entry_id, prov_entry_id FROM graph_edge ORDER BY subject_entry_id")
+    check(
+        [(e["kind"], e["subject_entry_id"], e["object_entry_id"], e["prov_entry_id"]) for e in edges]
+        == [
+            ("related_to", "eng-wiki:102", "eng-wiki:101", "eng-wiki:102"),
+            ("related_to", "eng-wiki:103", "eng-wiki:101", "eng-wiki:103"),
+        ],
+        f"extraction stored exactly the two edges the documents state ({edges})",
+    )
+    check(q("SELECT count(*) AS n FROM graph_chunk")[0]["n"] >= 3, "every synced document left positioned chunks")
+
+    # The same facts through the doors a client and an operator use.
+    related = mcp("kb_related", id="eng-wiki:102")
+    check(
+        [n["other"]["id"] for n in related.get("neighbors", [])] == ["eng-wiki:101"]
+        and related["neighbors"][0]["kind"] == "related_to"
+        and related["neighbors"][0]["prov_entry_id"] == "eng-wiki:102",
+        f"kb_related serves the edge with its provenance ({related})",
+    )
+    hub = mcp("kb_entity", name="Payment reconciliation")
+    check("error" not in hub and "eng-wiki:101" in json.dumps(hub), f"kb_entity answers the anchor by name ({hub})")
+    top = admin("GET", "/api/graph/top").json()
+    check({n["entry_id"] for n in top["nodes"]} == {"eng-wiki:101", "eng-wiki:102", "eng-wiki:103"}, "the console's graph API lists the nodes with edges")
+    ui("graph")
 
 
 def scenario_mcp() -> None:

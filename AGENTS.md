@@ -1,7 +1,7 @@
 # Agent instructions: Knowledge Manager (`kb`)
 
-A knowledge catalog served over MCP: what knowledge exists in an organization and
-where it lives. [`README.md`](README.md) covers running it.
+A knowledge platform served over MCP: a searchable catalog of what knowledge
+exists in an organization, and a derived graph of how it relates. [`README.md`](README.md) covers running it.
 
 **The specs under [`specs/`](specs/) are the source of truth for behavior**, and
 [`.specify/memory/constitution.md`](.specify/memory/constitution.md) governs how
@@ -96,8 +96,10 @@ docker build --target server -t knowledge-manager .
 docker build --target admin -t knowledge-manager-admin .
 ```
 
-There is no CI, linter or formatter configured in this repository; do not
-document or invent one.
+CI (`.github/workflows/tests.yml`) runs the three jobs above on push to `main`
+and on pull requests, and posts each pytest run's results to the run summary
+(`ci/junit_summary.py`). There is no linter or formatter configured in this
+repository; do not document or invent one.
 
 A new third-party import goes in `pyproject.toml` -- `dependencies` if a process
 imports it, the `admin` extra if only the console does -- then `uv lock`. The

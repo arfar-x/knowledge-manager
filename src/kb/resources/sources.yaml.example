@@ -68,6 +68,15 @@ sources:
     # Naming roles gates the source: only callers holding one of these roles see
     # it, and `groups` is then ignored for access. Per source only.
     # roles: [finance-reader]
+    # The graph's relation vocabulary for this source: the only relation kinds
+    # the extractor may state from this source's documents. A triple outside
+    # the list is rejected and counted, never stored. Omit the block (or leave
+    # kinds empty) and the source extracts no relations -- its documents still
+    # get their positioned chunks. Changing the list changes the cache key, so
+    # the next sync re-extracts (and rebuilds) the source's edges.
+    # graph:
+    #   kinds: [depends_on, owned_by, part_of]
+    #   entity_types: [project, system, team]
     projects:
       - path: platform/specs                 # a whole repo
         scopes: [{ dir: ".", type: spec }]

@@ -14,6 +14,7 @@
 -- kb_reader ------------------------------------------------------------------
 GRANT USAGE ON SCHEMA public TO kb_reader;
 GRANT SELECT ON entry, entry_override, entry_search, entry_content,
-                source_checkpoint, source_visibility, refresh_queue TO kb_reader;
+                source_checkpoint, source_visibility, refresh_queue,
+                graph_chunk, graph_edge, graph_extraction TO kb_reader;
 GRANT INSERT ON search_miss, refresh_queue TO kb_reader;
 GRANT USAGE, SELECT ON SEQUENCE search_miss_id_seq TO kb_reader;

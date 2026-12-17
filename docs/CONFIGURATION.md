@@ -132,6 +132,24 @@ its `groups` are then ignored for access. An empty `roles` falls back to the
 group rule. The role names are matched against the `roles` claim of a verified
 token (§ Caller authentication).
 
+A source may carry a `graph:` block -- the relation vocabulary for the derived
+graph layer (specs/009-knowledge-graph):
+
+```yaml
+graph:
+  kinds: [depends_on, owned_by, part_of]   # the only relations extractable
+  entity_types: [project, system, team]
+```
+
+Kinds are single tokens of at most 64 characters, listed once; the block refuses
+unknown keys like every other model here. A source without `graph:` (or with no
+`kinds`) extracts no relations -- its documents still get their positioned
+chunks. There is no environment variable: the vocabulary is part of *what* the
+source is, so it lives with the sources. Changing the list changes the
+extraction cache key, so the next sync re-extracts that source's documents;
+`kb graph rebuild` recomputes the edge layer from the cache without waiting for
+a sync.
+
 ## Backup
 
 Losing the `kb_data` volume costs the gap log, the sync checkpoints, the console's

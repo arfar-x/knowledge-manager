@@ -31,6 +31,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from kb.config import process_environment
+from kb.domain.graph import Vocabulary
 from kb.domain.visibility import SourceAccess, group_problem
 from kb.domain.content import (
     DEFAULT_RAW_CONTENT_MAX_BYTES,
@@ -78,6 +79,10 @@ PER_SOURCE_ONLY = {
     "store_raw_content": (
         "store_raw_content is decided per source -- set it on each source that should "
         "share its documents' text, not under defaults"
+    ),
+    "graph": (
+        "graph is decided per source -- the relation vocabulary is part of what a source "
+        "says about itself, not a deployment-wide guess (FR-REL-02)"
     ),
 }
 
@@ -189,6 +194,26 @@ _SOURCE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _ENV_NAME = r"^[A-Za-z_][A-Za-z0-9_]*$"
 
 
+class GraphConfig(BaseModel):
+    """A source's relation vocabulary (FR-REL-02): the fixed list of relation
+    kinds the extractor may state about this source's documents. A triple
+    outside it is rejected and counted, never stored. Absent (or with no
+    kinds) means the source extracts nothing -- the graph still gets its
+    deterministic chunks."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kinds: tuple[str, ...] = ()
+    entity_types: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def _names_follow_the_domain_rules(self) -> "GraphConfig":
+        # Validate now, at config-read time: a bad name fails the file, not a
+        # sync run hours later. The rules live with the domain model.
+        Vocabulary(kinds=self.kinds, entity_types=self.entity_types)
+        return self
+
+
 class _BaseSource(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -243,6 +268,8 @@ class _BaseSource(BaseModel):
     roles: tuple[str, ...] = ()
     #: Overrides `defaults.raw_content_max_bytes` for this source.
     raw_content_max_bytes: int | None = Field(default=None, ge=MIN_RAW_CONTENT_MAX_BYTES)
+    #: The source's relation vocabulary for the graph layer (FR-REL-02).
+    graph: GraphConfig | None = None
 
 
 class ConfluenceSource(_BaseSource):
@@ -347,6 +374,16 @@ class SourcesConfig(BaseModel):
         """Whether this source keeps its documents' text, and how much of it."""
         max_bytes = source.raw_content_max_bytes or self.defaults.raw_content_max_bytes
         return ContentPolicy(store=source.store_raw_content, max_bytes=max_bytes)
+
+    def vocabulary_for(self, source: AnySource) -> "Vocabulary | None":
+        """The source's relation vocabulary, or None when it configured none
+        -- the extractor is not run for that source (FR-REL-02)."""
+        if source.graph is None or not source.graph.kinds:
+            return None
+        return Vocabulary(
+            kinds=tuple(source.graph.kinds),
+            entity_types=tuple(source.graph.entity_types),
+        )
 
     def visibility(self) -> dict[str, SourceAccess]:
         """Source id to who may see it, for every configured source -- enabled

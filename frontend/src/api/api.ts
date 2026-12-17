@@ -20,6 +20,10 @@ import type {
   SyncMode,
   SyncRequestView,
   Gap,
+  GraphTopResponse,
+  GraphNodeResponse,
+  GraphRelationsResponse,
+  GraphChunksResponse,
 } from './types';
 
 export interface RunFilters {
@@ -95,4 +99,18 @@ export const api = {
       `/api/sync/requests${query({ status: statuses?.join(',') })}`,
     ),
   cancelRequest: (id: number) => del<{ cancelled: number }>(`/api/sync/requests/${id}`),
+
+  // The graph view is read-only: top nodes first, detail on selection.
+  graphTop: (limit = 20) => get<GraphTopResponse>(`/api/graph/top${query({ limit })}`),
+  graphNode: (entryId: string) =>
+    get<GraphNodeResponse>(`/api/graph/nodes/${encodeURIComponent(entryId)}`),
+  graphRelations: (entryId: string, kinds?: string[], limit = 20) =>
+    get<GraphRelationsResponse>(
+      `/api/graph/nodes/${encodeURIComponent(entryId)}/relations${query({
+        kinds: kinds?.join(',') || undefined,
+        limit,
+      })}`,
+    ),
+  graphChunks: (entryId: string, limit = 100) =>
+    get<GraphChunksResponse>(`/api/graph/nodes/${encodeURIComponent(entryId)}/chunks${query({ limit })}`),
 };

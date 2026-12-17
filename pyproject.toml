@@ -1,7 +1,7 @@
 [project]
 name = "knowledge-manager"
 version = "0.1.0"
-description = "A knowledge catalog served over MCP: what knowledge exists in an organization, and exactly where it lives."
+description = "A knowledge platform served over MCP: a searchable catalog of what knowledge exists, and a derived graph of how it relates."
 readme = "README.md"
 requires-python = ">=3.12"
 # Everything the server, scheduler, webhook receiver and CLI import. The inner

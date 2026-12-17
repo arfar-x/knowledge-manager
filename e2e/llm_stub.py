@@ -23,11 +23,27 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", 0))
         request = json.loads(self.rfile.read(length))
         user = request["messages"][-1]["content"].strip()
+        title = next((l[7:] for l in user.splitlines() if l.startswith("Title: ")), "Untitled")
         if user == "ping":  # the preflight probe
             content = '{"probe": "ok"}'
+        elif user.startswith("Allowed relation kinds:"):
+            # Relation extraction (spec 009): tie this document to the anchor
+            # page. The anchor's own document claims itself, and the funnel
+            # rejects the self-edge -- so only the other two pages leave edges.
+            content = json.dumps(
+                {
+                    "triples": [
+                        {
+                            "kind": "related_to",
+                            "subject": title,
+                            "object": "Payment reconciliation",
+                            "prov_position": 1,
+                        }
+                    ]
+                }
+            )
         else:
             # Answer about the document actually sent: its title and the start of its text.
-            title = next((l[7:] for l in user.splitlines() if l.startswith("Title: ")), "Untitled")
             text = user.split("----\n", 1)[-1].strip().replace("\n", " ")[:80]
             fa = (
                 "انتشار هر سه‌شنبه پس از توقف تغییرات انجام می‌شود."

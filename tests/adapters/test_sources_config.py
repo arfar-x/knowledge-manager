@@ -422,3 +422,47 @@ def test_a_source_id_is_a_slug_and_never_the_reserved_manual_records_id(bad):
 
     with pytest.raises(ConfigError, match="id"):
         parse(f"sources:\n  - {{id: '{bad}', kind: jira, jql: x}}\n", env={})
+
+
+def test_a_source_carries_its_relation_vocabulary_and_without_one_extracts_nothing():
+    # Covers: FR-REL-02
+    from kb.sources_config import ConfigError, parse
+
+    text = (
+        "sources:\n"
+        "  - id: wiki\n"
+        "    kind: confluence\n"
+        "    graph:\n"
+        "      kinds: [depends_on, owned_by, part_of]\n"
+        "      entity_types: [project, system, team]\n"
+        "  - id: bare\n"
+        "    kind: jira\n"
+        "    jql: 'project = X'\n"
+    )
+    config = parse(text, env={})
+    wiki, bare = config.sources
+    vocab = config.vocabulary_for(wiki)
+    assert vocab is not None
+    assert vocab.kinds == ("depends_on", "owned_by", "part_of")
+    assert vocab.entity_types == ("project", "system", "team")
+    # No `graph:` (or no kinds) means no vocabulary: the funnel skips the
+    # extractor for that source, but still chunks its documents.
+    assert config.vocabulary_for(bare) is None
+
+    # The vocabulary is validated where it is read: names are single tokens,
+    # listed once, and the block refuses unknown keys like every other model.
+    with pytest.raises(ConfigError):
+        parse(
+            "sources:\n  - {id: w, kind: confluence, graph: {kinds: ['two words']}}\n",
+            env={},
+        )
+    with pytest.raises(ConfigError):
+        parse(
+            "sources:\n  - {id: w, kind: confluence, graph: {kinds: [x, x]}}\n",
+            env={},
+        )
+    with pytest.raises(ConfigError):
+        parse(
+            "sources:\n  - {id: w, kind: confluence, graph: {knds: [x]}}\n",
+            env={},
+        )

@@ -13,8 +13,10 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from kb.application.ports.clock import SystemClock
 from kb.application.ports.summarizer import SummaryDraft
+from kb.application.use_cases.entity_hub import EntityHub
 from kb.application.use_cases.get_entry import GetEntry
 from kb.application.use_cases.reconcile_document import ReconcileDocument
+from kb.application.use_cases.related_context import RelatedContext
 from kb.application.use_cases.search_catalog import SearchCatalog
 from kb.application.use_cases.sync_source import SyncSource
 from kb.config import Settings
@@ -49,6 +51,12 @@ class Container:
     #: funnel sync does rather than building a second one.
     reconcile: ReconcileDocument
     clock: SystemClock
+    #: The derived graph layer: chunks and edges, written only by the funnel
+    #: and read by the query doors (specs/009-knowledge-graph).
+    graph: Any = None
+    #: The graph's question doors: the entity hub and the relation context.
+    entity_hub: Any = None
+    related: Any = None
     #: Run history, the request queue and the scheduler's heartbeat: operational
     #: state beside the catalog (see adapters/outbound/postgres_runs.py).
     runs: Any = None
@@ -76,6 +84,7 @@ def build(settings: Settings | None = None) -> Container:
     wiring -- doesn't require the driver to be installed.
     """
     from kb.adapters.outbound.postgres_connection import ResilientConnection
+    from kb.adapters.outbound.postgres_graph import PostgresGraphStore
     from kb.adapters.outbound.postgres_runs import (
         PostgresHeartbeat,
         PostgresRunLog,
@@ -92,9 +101,16 @@ def build(settings: Settings | None = None) -> Container:
     # one across threads mid-transaction.
     beat_connection = ResilientConnection.to(settings.database_url)
     clock = SystemClock(settings.tzinfo)
+    graph = PostgresGraphStore(store.connection)
     # Manual records arrive with the wording their author approved; the model
     # is asked only for what does not (adapters/outbound/form_source.py).
-    reconcile = ReconcileDocument(store, PresetSummarizer(build_summarizer(settings)), clock)
+    # Chunks are deterministic and need no model; extraction is wired only
+    # when the endpoint is configured, and a source extracts only when its
+    # vocabulary says so (container.build_extractor).
+    reconcile = ReconcileDocument(
+        store, PresetSummarizer(build_summarizer(settings)), clock, graph=graph,
+        extractor=build_extractor(settings),
+    )
     return Container(
         settings=settings,
         store=store,
@@ -102,9 +118,12 @@ def build(settings: Settings | None = None) -> Container:
             store, clock, default_limit=settings.default_limit, stale_after=settings.stale_after
         ),
         get_entry=GetEntry(store, clock, stale_after=settings.stale_after),
-        sync=SyncSource(store, reconcile, clock),
+        sync=SyncSource(store, reconcile, clock, graph=graph),
         reconcile=reconcile,
         clock=clock,
+        graph=graph,
+        entity_hub=EntityHub(store),
+        related=RelatedContext(store, graph),
         runs=PostgresRunLog(store.connection),
         queue=PostgresSyncQueue(store.connection),
         heartbeats=PostgresHeartbeat(beat_connection),
@@ -124,6 +143,21 @@ def build_summarizer(settings: Settings):
         model=settings.summarizer_model,
         api_key=settings.summarizer_api_key,
         languages=settings.summary_languages,
+    )
+
+
+def build_extractor(settings: Settings):
+    """The relation extractor on the same endpoint, or None when there is
+    none: chunks stay deterministic, and a source extracts only when its
+    vocabulary says so (spec 009, FR-REL-02)."""
+    if not settings.summarizer_configured:
+        return None
+    from kb.adapters.outbound.llm_summarizer import LlmRelationExtractor
+
+    return LlmRelationExtractor(
+        base_url=settings.summarizer_url,
+        model=settings.summarizer_model,
+        api_key=settings.summarizer_api_key,
     )
 
 
@@ -176,6 +210,10 @@ class AdminContainer:
     #: What `kb_get` returns, without queueing a refresh: the console's role may
     #: not write the refresh queue.
     get_entry: Any = None
+    #: The derived graph layer, read-only (specs/009-knowledge-graph), and
+    #: `RelatedContext` over it for the console's relation panel.
+    graph: Any = None
+    related: Any = None
     #: Room for what later parts of the console add.
     extras: dict[str, Any] = field(default_factory=dict)
 
@@ -197,6 +235,7 @@ def build_admin(settings: Settings | None = None) -> AdminContainer:
     from pathlib import Path
 
     from kb.adapters.outbound.postgres_sources import PostgresSourceHistory
+    from kb.adapters.outbound.postgres_graph import PostgresGraphStore
     from kb.adapters.outbound.postgres_store import PostgresEntryStore
     from kb.adapters.outbound.source_factory import BUILDABLE_KINDS, missing_credentials
     from kb.adapters.outbound.sources_editor import RuamelSourceEditor
@@ -205,6 +244,7 @@ def build_admin(settings: Settings | None = None) -> AdminContainer:
     from kb.application.use_cases.draft_summary import DraftSummary
     from kb.application.use_cases.edit_sources import EditSources
     from kb.application.use_cases.manage_forms import ManageForms
+    from kb.application.use_cases.related_context import RelatedContext
     from kb.application.use_cases.request_sync import RequestSync
 
     settings = settings or Settings.from_env()
@@ -213,6 +253,7 @@ def build_admin(settings: Settings | None = None) -> AdminContainer:
     clock = SystemClock(settings.tzinfo)
     queue = PostgresSyncQueue(store.connection)
     forms = PostgresFormRecords(store.connection)
+    graph = PostgresGraphStore(store.connection)
     summarizer = build_summarizer(settings) if settings.summarizer_configured else None
 
     def scheduler_credentials():
@@ -233,6 +274,8 @@ def build_admin(settings: Settings | None = None) -> AdminContainer:
         get_entry=GetEntry(
             store, clock, stale_after=settings.stale_after, queue_refresh=False
         ),
+        graph=graph,
+        related=RelatedContext(store, graph),
         sources_editor=EditSources(
             FileSourcesFile(Path(settings.sources_file)),
             RuamelSourceEditor(),

@@ -15,6 +15,7 @@ from kb.application.use_cases.get_entry import GetEntry
 from kb.application.use_cases.reconcile_document import ReconcileDocument
 from kb.application.use_cases.refresh_entries import RefreshEntries
 from kb.domain.entry import EntryType, Location
+from kb.domain.graph import Vocabulary
 from tests.application.fakes import (
     FakeClock,
     FakeEntryStore,
@@ -181,3 +182,32 @@ def test_repeated_failures_eventually_stop_being_retried(wired):
         assert store.take_refresh_batch(limit=10) == ["confluence-eng:1"]
     assert store.take_refresh_batch(limit=10) == []
     assert store.refresh_queue["confluence-eng:1"]["attempts"] == 5, "the row stays, to be looked at"
+
+
+def test_a_refreshed_document_carries_the_source_vocabulary():
+    # Covers: FR-REL-01
+    # A refresh is a sync of one document: it must leave the same graph
+    # layer behind that a full sync would, vocabulary included.
+    store, summarizer, clock = FakeEntryStore(), FakeSummarizer(), FakeClock(NOW)
+    reconcile = ReconcileDocument(store, summarizer, clock)
+    reconcile.execute(document())
+    source = FakeKnowledgeSource("confluence-eng", [document()])
+    real_execute = reconcile.execute
+    seen: dict = {}
+
+    def recording(doc, **kwargs):
+        seen.update(kwargs)
+        return real_execute(doc, **kwargs)
+
+    reconcile.execute = recording
+    vocab = Vocabulary(kinds=("depends_on",), entity_types=("system",))
+    refresher = RefreshEntries(
+        store, reconcile,
+        lambda sid: source if sid == "confluence-eng" else None, clock,
+        resolve_vocabulary=lambda sid: vocab,
+    )
+    store.queue_refresh("confluence-eng:1", at=NOW)
+
+    refresher.execute()
+
+    assert seen["vocabulary"] is vocab

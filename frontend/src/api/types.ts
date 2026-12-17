@@ -297,3 +297,56 @@ export interface FormContent {
   content: ContentPage | null;
   entry: { id: string; summary: Record<string, string>; title: Record<string, string>; hidden: boolean } | null;
 }
+
+// -- the graph view (specs/009-knowledge-graph) --------------------------------
+// Read-only: every route is a GET, and corrections are made in the source
+// documents, arriving at the next sync. There is no route for the whole
+// graph -- top nodes first, detail on selection.
+
+export interface GraphTopNode {
+  entry_id: string;
+  title: Record<string, string>;
+  /** Relations touching the entry, both directions. */
+  degree: number;
+}
+
+export interface GraphTopResponse {
+  nodes: GraphTopNode[];
+}
+
+export interface GraphNodeCounts {
+  chunks: number;
+  edges: number;
+}
+
+export interface GraphNodeResponse {
+  entry: Record<string, unknown> & {
+    id: string;
+    title: Record<string, string>;
+    source_id: string;
+    summary?: Record<string, string>;
+    location?: { url?: string };
+  };
+  counts: GraphNodeCounts | null;
+  fetch: Record<string, unknown> | null;
+}
+
+export interface GraphNeighbor {
+  kind: string;
+  direction: 'in' | 'out';
+  other: { id: string; title: Record<string, string>; fetch: Record<string, unknown> | null };
+  prov_entry_id: string;
+  prov_position: number | null;
+  prov_excerpt: string | null;
+}
+
+export interface GraphRelationsResponse {
+  entry: { id: string; title: Record<string, string> };
+  fetch: Record<string, unknown> | null;
+  neighbors: GraphNeighbor[];
+  chunks: { position: number; text: string }[];
+}
+
+export interface GraphChunksResponse {
+  chunks: { position: number; text: string }[];
+}

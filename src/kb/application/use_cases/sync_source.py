@@ -34,10 +34,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from kb.application.ports.clock import Clock
 from kb.application.ports.entry_store import EntryStore
+from kb.application.ports.graph_store import GraphStore
 from kb.application.ports.knowledge_source import KnowledgeSource, SourceDocument
 from kb.application.use_cases.reconcile_document import Action, ReconcileDocument
 from kb.domain.content import ContentPolicy
 from kb.domain.errors import describe_for
+from kb.domain.graph import Vocabulary
 
 
 class Mode(str, Enum):
@@ -78,10 +80,14 @@ class SyncSource:
         store: EntryStore,
         reconcile: ReconcileDocument,
         clock: Clock,
+        graph: GraphStore | None = None,
     ) -> None:
         self._store = store
         self._reconcile = reconcile
         self._clock = clock
+        #: The derived graph layer: entries this run marks missing take their
+        #: chunks and edges with them in the same step (FR-REL-09).
+        self._graph = graph
 
     def execute(
         self,
@@ -93,6 +99,7 @@ class SyncSource:
         checkpoint: str | None = None,
         on_progress: Callable[[int, SourceDocument], None] | None = None,
         content: ContentPolicy | None = None,
+        vocabulary: Vocabulary | None = None,
     ) -> SyncReport:
         content = content or ContentPolicy.off()
         counts = {action: 0 for action in Action}
@@ -119,7 +126,9 @@ class SyncSource:
                 seen.add(document.external_id)
                 continue
             try:
-                result = self._reconcile.execute(document, force=force, content=content)
+                result = self._reconcile.execute(
+                    document, force=force, content=content, vocabulary=vocabulary
+                )
             except Exception as exc:  # a document that cannot become an entry
                 rejected.append(_describe(document, exc))
                 continue
@@ -133,7 +142,13 @@ class SyncSource:
             # Only a full pass knows what is absent. An incremental one never
             # sees an unchanged document, let alone a deleted one.
             known = self._store.ids_for_source(source.source_id)
-            missing = self._store.mark_missing(known - seen, at=self._clock.now())
+            gone = known - seen
+            missing = self._store.mark_missing(gone, at=self._clock.now())
+            if self._graph is not None and gone:
+                # The derived layer follows the entry out in the same step:
+                # an edge whose provenance entry is gone is not served, not
+                # even between syncs (FR-REL-09).
+                self._graph.drop_entry_graph(gone)
 
         content_purged = 0
         if not content.store and not dry_run:
