@@ -1,6 +1,6 @@
 import * as format from '../src/lib/format';
 
-const { formatBytes, formatDuration, humanize, percent, relativeTime } = format;
+const { formatBytes, formatDateTime, formatDuration, humanize, percent, relativeTime } = format;
 
 describe('formatBytes', () => {
   it('reads like a person would', () => {
@@ -41,5 +41,43 @@ describe('small helpers', () => {
   });
   it('humanizes identifiers', () => {
     expect(humanize('full_scrape')).toBe('Full scrape');
+  });
+});
+
+describe('formatDateTime', () => {
+  it('renders a timestamp in full, and nothing when there is none', () => {
+    expect(formatDateTime(null)).toBe('—');
+    expect(formatDateTime(undefined)).toBe('—');
+    // The exact rendering follows the runtime's locale and zone; the point is
+    // that a timestamp comes out complete and an absent one does not pretend.
+    const text = formatDateTime('2026-10-14T09:05:03Z');
+    expect(text).toContain('2026');
+    expect(text).not.toBe('—');
+  });
+});
+
+describe('downloadJson', () => {
+  const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+
+  afterEach(() => {
+    URL.createObjectURL = original.create;
+    URL.revokeObjectURL = original.revoke;
+    vi.restoreAllMocks();
+  });
+
+  it('hands the browser a JSON blob named for the download', async () => {
+    const blobs: Blob[] = [];
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      blobs.push(blob);
+      return 'blob:kb-run';
+    });
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+
+    format.downloadJson('kb-run-7.json', { id: 7 });
+
+    expect(click).toHaveBeenCalledOnce();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:kb-run');
+    expect(await blobs[0]!.text()).toBe('{\n  "id": 7\n}');
   });
 });
