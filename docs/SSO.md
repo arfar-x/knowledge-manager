@@ -105,6 +105,8 @@ else.
 
 - Add mapper → type *By Configuration* → **Realm Role**.
 - *Token Claim Name*: `roles`.
+- *Multivalued*: **on**. Without it Keycloak 23+ emits a single string
+  instead of a list, and `kb` refuses a claim that is not a list.
 - *Add to ID token*: on. *Add to access token*: on. (Keycloak's default puts
   roles in the access token only.)
 - Leave the default `realm roles` mapper alone if other applications read
@@ -117,6 +119,7 @@ else.
 - *Full group path*: **off**. Keycloak then emits plain group names
   (`engineering`), which is what `groups:` in `sources.yaml` carries. With the
   full path on, the claim holds `/engineering`, and it matches nothing.
+- *Multivalued*: **on**, as above.
 - *Add to ID token*: on. *Add to access token*: on.
 
 Name rules, both claims: a name must not be empty, must be at most 128

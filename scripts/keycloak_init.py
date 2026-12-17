@@ -225,8 +225,11 @@ def claim_mappers(audience: str | None) -> list[dict]:
             "protocolMapper": "oidc-usermodel-realm-role-mapper",
             # Top-level `roles`: Keycloak's default nests realm roles under
             # realm_access, and kb reads nothing but the top level.
+            # `multivalued` is not optional: without it Keycloak 23+ emits a
+            # single string (keycloak/keycloak#29066), and kb refuses a
+            # claim that is not a list.
             "config": {"claim.name": "roles", "id.token.claim": "true",
-                       "access.token.claim": "true"},
+                       "access.token.claim": "true", "multivalued": "true"},
         },
         {
             "name": "kb-groups",
@@ -235,7 +238,8 @@ def claim_mappers(audience: str | None) -> list[dict]:
             # Full group path off: a claim of "/engineering" matches no
             # `groups:` entry in sources.yaml.
             "config": {"claim.name": "groups", "full.path": "false",
-                       "id.token.claim": "true", "access.token.claim": "true"},
+                       "id.token.claim": "true", "access.token.claim": "true",
+                       "multivalued": "true"},
         },
     ]
     if audience:

@@ -219,6 +219,12 @@ def test_first_run_creates_everything():
     agent_mappers = {name for (cid, name) in world.mappers if cid == "claude-code"}
     assert console_mappers == {"kb-roles", "kb-groups"}
     assert agent_mappers == {"kb-roles", "kb-groups", "kb-audience"}
+    # Without `multivalued`, Keycloak 23+ emits one role as a bare string
+    # instead of a list, and kb refuses a claim that is not a list
+    # (keycloak/keycloak#29066).
+    for cid in ("kb-console", "claude-code"):
+        for name in ("kb-roles", "kb-groups"):
+            assert world.mappers[(cid, name)]["config"]["multivalued"] == "true"
     # The operator holds admin; the member holds the group; both got a password.
     assert world.user_roles == {"ops-user": {"admin"}}
     assert world.user_groups == {"dev-one": {"engineering"}}
