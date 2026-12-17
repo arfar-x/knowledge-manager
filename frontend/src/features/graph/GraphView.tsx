@@ -172,7 +172,11 @@ function NodeDetail({
           <div className={`${card} p-5`}>
             <h2 className={`${sectionTitle} mb-3`}>Relations</h2>
             {relations.data.neighbors.length ? (
-              <ForceGraph neighbors={relations.data.neighbors} onOpen={(id) => onNavigate('graph', id)} />
+              <ForceGraph
+                neighbors={relations.data.neighbors}
+                centerTitle={titleOf(entry.title) || entry.id}
+                onOpen={(id) => onNavigate('graph', id)}
+              />
             ) : (
               <p className="py-2 text-xs text-slate-500">No relations recorded for this entry.</p>
             )}
