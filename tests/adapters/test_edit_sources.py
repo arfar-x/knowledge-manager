@@ -87,6 +87,17 @@ def test_nothing_is_written_without_an_explicit_confirmation(world):
     assert file.text == TEXT
 
 
+def test_a_vocabulary_name_the_domain_refuses_is_refused_at_preview(world):
+    # Covers: FR-ADM-22
+    editor, file, _ = world
+    change = UpdateSource(
+        id="confluence-eng", config={"graph": {"kinds": ["depends on", "part_of"]}}
+    )
+    with pytest.raises(InvalidChange, match="graph"):
+        editor.preview(change)
+    assert file.text == TEXT
+
+
 def test_an_apply_writes_exactly_what_the_preview_showed_and_records_it(world):
     # Covers: FR-CFG-10, FR-CFG-12
     editor, file, history = world

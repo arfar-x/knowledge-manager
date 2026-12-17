@@ -39,6 +39,8 @@ export interface SourceForm {
   projects: ProjectForm[];
   storeRaw: boolean;
   maxBytes: string;
+  graphKinds: string;
+  graphEntities: string;
   mechanisms: Record<MechanismName, MechForm>;
 }
 
@@ -63,6 +65,8 @@ export function blankForm(kind: SourceKind): SourceForm {
     projects: [],
     storeRaw: false, // never on by default: it shares the text with every catalog user
     maxBytes: '',
+    graphKinds: '',
+    graphEntities: '',
     mechanisms: {
       incremental: blankMech(),
       full_scrape: blankMech(),
@@ -94,6 +98,9 @@ export function formFromCard(card: SourceCard): SourceForm {
   form.jql = String(s.jql ?? '');
   form.baseUrl = String(s.base_url ?? '');
   form.tokenEnv = String(s.token_env ?? 'GITLAB_TOKEN');
+  const graph = s.graph as { kinds?: unknown; entity_types?: unknown } | undefined;
+  form.graphKinds = joined(graph?.kinds);
+  form.graphEntities = joined(graph?.entity_types);
   form.projects = ((s.projects as { path: string; ref?: string | null; scopes?: Record<string, unknown>[] }[] | undefined) ?? []).map((p) => ({
     path: p.path,
     ref: p.ref ?? '',
@@ -131,6 +138,12 @@ function mechanismsOf(form: SourceForm): Record<string, MechanismSettings> {
   return out;
 }
 
+function graphOf(form: SourceForm): { kinds: string[]; entity_types: string[] } | null {
+  const kinds = csv(form.graphKinds);
+  const entityTypes = csv(form.graphEntities);
+  return kinds.length || entityTypes.length ? { kinds, entity_types: entityTypes } : null;
+}
+
 /** The settings to send. A setting left empty is sent empty -- the server reads
  *  that as "clear it" -- so emptying a field removes it from the file. */
 export function formToConfig(form: SourceForm, mode: 'create' | 'update'): Record<string, unknown> {
@@ -139,6 +152,10 @@ export function formToConfig(form: SourceForm, mode: 'create' | 'update'): Recor
     store_raw_content: form.storeRaw,
     raw_content_max_bytes: form.maxBytes.trim() ? Number(form.maxBytes) : null,
     mechanisms: mechanismsOf(form),
+    // The key is always sent: null when empty, which the server reads as
+    // "clear it" -- an empty block would instead be written into the file
+    // for every source that never had one.
+    graph: graphOf(form),
   };
   if (mode === 'create') {
     config.id = form.id.trim();

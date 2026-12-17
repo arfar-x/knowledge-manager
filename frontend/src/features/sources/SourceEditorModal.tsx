@@ -172,6 +172,21 @@ export function SourceEditorModal({ source, data, onPreview, onClose }: Props) {
           ) : null}
         </section>
 
+        {/* what the graph may say about it */}
+        <section className="space-y-3">
+          <h3 className="text-sm font-semibold text-slate-200">Relation vocabulary</h3>
+          <p className="text-[11px] text-slate-500">
+            The relation kinds extraction may state about this source&apos;s documents, and the
+            entity types it looks for as endpoints. Empty means the source extracts no relations.
+          </p>
+          <Field id="graphKinds" title="Kinds" hint="Comma separated single tokens: depends_on, part_of, related_to.">
+            <input id="graphKinds" className={input} value={form.graphKinds} onChange={(e) => set('graphKinds', e.target.value)} placeholder="depends_on, part_of, related_to" />
+          </Field>
+          <Field id="graphEntities" title="Entity types" hint="What counts as an endpoint: service, project, team.">
+            <input id="graphEntities" className={input} value={form.graphEntities} onChange={(e) => set('graphEntities', e.target.value)} placeholder="service, project, team" />
+          </Field>
+        </section>
+
         {/* when */}
         <section className="space-y-3">
           <div>

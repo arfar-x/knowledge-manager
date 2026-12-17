@@ -83,7 +83,7 @@ describe('SourceEditorModal', () => {
     await userEvent.click(screen.getByRole('button', { name: /review the change/i }));
     await waitFor(() => expect(calls.length).toBe(1));
     expect(calls[0]!.body).toEqual({
-      change: { action: 'update', id: 'confluence-eng', config: { enabled: true, store_raw_content: false, raw_content_max_bytes: null, mechanisms: {}, spaces: ['ENG'], exclude_labels: [], type_from_labels: {} } },
+      change: { action: 'update', id: 'confluence-eng', config: { enabled: true, store_raw_content: false, raw_content_max_bytes: null, mechanisms: {}, spaces: ['ENG'], exclude_labels: [], type_from_labels: {}, graph: null } },
     });
   });
 });

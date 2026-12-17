@@ -220,3 +220,20 @@ def test_ordinary_strings_stay_unquoted():
     text = "approved: true\nsources:\n  - id: w\n    kind: confluence\n    enabled: true\n    spaces: [ENG]\n"
     out = RuamelSourceEditor().apply(text, UpdateSource(id="w", config={"spaces": ["OPS", "BIZ"]}), parse(text, env={}))
     assert "spaces: [OPS, BIZ]" in out
+
+
+def test_the_relation_vocabulary_is_written_as_the_form_holds_it():
+    # Covers: FR-ADM-22
+    out = edit(
+        TEXT,
+        UpdateSource(
+            id="confluence-eng",
+            config={"graph": {"kinds": ["depends_on", "part_of"], "entity_types": ["service"]}},
+        ),
+    )
+    assert "graph:" in out and "kinds: [depends_on, part_of]" in out
+    # The keys nobody named did not move: the comment and the spaces stay.
+    assert "  # The engineering wiki." in out and "spaces: [ENG]" in out
+    source = next(s for s in parse(out, env={}, lenient=True).sources if s.id == "confluence-eng")
+    assert source.graph.kinds == ("depends_on", "part_of")
+    assert source.graph.entity_types == ("service",)

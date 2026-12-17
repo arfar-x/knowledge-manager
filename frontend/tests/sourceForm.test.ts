@@ -41,6 +41,30 @@ describe('a new source', () => {
   });
 });
 
+describe('relation vocabulary', () => {
+  it('is sent as lists, and empty as cleared', () => {
+    const form = { ...blankForm('confluence'), id: 'w', spaces: 'ENG', graphKinds: ' depends_on, part_of ', graphEntities: '' };
+    expect(formToConfig(form, 'create')).toMatchObject({
+      graph: { kinds: ['depends_on', 'part_of'], entity_types: [] },
+    });
+    // On update, empty goes as null -- the server reads it as "clear it";
+    // on create the key is dropped entirely, and a file with no graph stays
+    // without one.
+    expect(formToConfig({ ...blankForm('confluence'), id: 'w' }, 'update')).toMatchObject({
+      graph: null,
+    });
+    expect(formToConfig({ ...blankForm('confluence'), id: 'w' }, 'create')).not.toHaveProperty('graph');
+  });
+
+  it('is read back from what the file says', () => {
+    const form = formFromCard(card({
+      settings: { spaces: ['ENG'], graph: { kinds: ['depends_on'], entity_types: ['service'] } },
+    }));
+    expect(form.graphKinds).toBe('depends_on');
+    expect(form.graphEntities).toBe('service');
+  });
+});
+
 describe('mechanisms', () => {
   it('sends only what the source itself sets, so defaults stay inherited', () => {
     const form = blankForm('jira');
