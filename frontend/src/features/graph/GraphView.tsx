@@ -58,7 +58,9 @@ export function GraphView({
       {top.error ? <LoadError error={top.error} onRetry={top.reload} /> : null}
       {top.data ? (
         <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <div className={`${card} p-5`}>
+          {/* self-start: grid items stretch by default, which left dead air
+              under the pagination beside a taller detail pane. */}
+          <div className={`${card} self-start p-5`}>
             <h2 className={`${sectionTitle} mb-3`}>Top nodes</h2>
             <input
               value={text}
