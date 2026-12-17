@@ -286,3 +286,12 @@ Described in [data-model.md](data-model.md); terms per
 - **GAP-002** (User Story 1): Visibility is coarse by design: no per-user or
   per-entry enforcement below source level, and no per-action permissions
   beyond the `admin` operator rule. Status: Accepted (C4).
+- **GAP-003** (User Story 1): Source-level visibility cannot un-read mentions
+  of invisible resources inside visible documents' text: a visible entry's
+  summary — and the document itself, which the reader fetches live — can name
+  an entity whose source the reader may not see. The catalog serves no hidden
+  entry, chunk or edge; the residual words are what the visible source itself
+  already carries, and a reader who may open the real page reads them there.
+  Scrubbing would rewrite model-written summaries of documents the reader is
+  allowed to read, making `kb` say less about them than the source does.
+  Status: Accepted.
