@@ -116,6 +116,16 @@ def build_parser() -> argparse.ArgumentParser:
              "survive: they are the documents' own text and cannot be recomputed "
              "without the sources -- sync a source to refresh them.",
     )
+
+    code = sub.add_parser("code", help="The code layer: repositories' structure, facts, decisions.")
+    code_sub = code.add_subparsers(dest="code_command", required=True)
+    code_sub.add_parser(
+        "rebuild",
+        help="Recompute the code graph from the stored maps, in one transaction. "
+             "The ops path after a migration or an extraction change. Facts and "
+             "decisions survive: they are the human lens over the layer and cannot "
+             "be recomputed -- sync a source to re-extract the maps.",
+    )
     return parser
 
 
@@ -251,6 +261,21 @@ def _dispatch(args: argparse.Namespace, container: Any) -> dict[str, Any]:
                 }
             }
         raise _Reportable("unknown_command", f"no such graph command: {args.graph_command!r}")
+
+    if args.command == "code":
+        if container.code_graph is None:  # pragma: no cover -- build() always wires it
+            raise _Reportable("unavailable", "the code layer is not wired")
+        if args.code_command == "rebuild":
+            report = container.code_graph.rebuild_all()
+            return {
+                "rebuilt": {
+                    "projects": report.projects,
+                    "nodes": report.nodes,
+                    "edges": report.edges,
+                    "skipped": report.skipped,
+                }
+            }
+        raise _Reportable("unknown_command", f"no such code command: {args.code_command!r}")
 
     raise _Reportable("unknown_command", f"no such command: {args.command!r}")
 

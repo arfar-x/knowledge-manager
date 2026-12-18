@@ -18,7 +18,12 @@ from kb.application.use_cases.search_catalog import SearchCatalog
 from kb.config import Settings
 from kb.domain.entry import Entry, EntryType, Location
 from kb.domain.merge import Override
-from tests.application.fakes import FakeClock, FakeEntryStore, FakeGraphStore
+from tests.application.fakes import (
+    FakeClock,
+    FakeCodeGraphStore,
+    FakeEntryStore,
+    FakeGraphStore,
+)
 
 NOW = datetime(2026, 9, 24, 12, 0, tzinfo=timezone.utc)
 
@@ -46,6 +51,7 @@ class FakeContainer:
         self.search = SearchCatalog(store, clock)
         self.get_entry = GetEntry(store, clock)
         self.graph = FakeGraphStore(store)
+        self.code_graph = FakeCodeGraphStore(store)
         self.closed = False
 
     def close(self) -> None:
@@ -447,3 +453,31 @@ def test_graph_rebuild_restores_the_edge_layer_and_reports_what_it_skipped(wired
         REFUNDS.id, limit=10, caller=Caller.operator_tool()
     )
     assert neighbor.edge == claim
+
+
+def test_code_rebuild_restores_the_code_layer_and_reports_what_it_skipped(wired, capsys):
+    # Covers: FR-CGR-05
+    # The ops path after a migration or an extraction change: the layer is
+    # recomputed from the stored maps, in one transaction, and the report says
+    # what came back and what no longer validates.
+    from kb.domain.code_graph import CodeMapDraft, CodeNodeDraft, Evidence
+
+    wired.code_graph.replace_map(
+        "git-src", "org/a", commit="ca1",
+        draft=CodeMapDraft(
+            commit="ca1",
+            nodes=(
+                CodeNodeDraft(
+                    node_key="f1", kind="function", label="f1()",
+                    evidence=Evidence(file="a.py", line=1, blob="b" * 40),
+                ),
+            ),
+        ),
+    )
+    wired.code_graph.nodes = []  # the code layer is wiped…
+
+    payload = run(capsys, "code", "rebuild")
+
+    assert payload == {"rebuilt": {"projects": 1, "nodes": 1, "edges": 0, "skipped": 0}}
+    # …and comes back: the node is restored from the stored map.
+    assert [n.node_key for n in wired.code_graph.nodes] == ["f1"]

@@ -236,7 +236,7 @@ conditions surfacing. Covers FR-ANS-03, FR-ANS-02 → `done` (SC-007 full).
 
 ## Phase 6: Polish & Cross-Cutting
 
-- [ ] T040 [P] CLI verb `kb code rebuild` — one JSON document (front-door
+- [x] T040 [P] CLI verb `kb code rebuild` — one JSON document (front-door
   X); the ops path after a migration or extraction change —
   `src/kb/adapters/inbound/cli.py`
 - [ ] T041 [P] Glossary: code map, code graph, fact, decision, system
