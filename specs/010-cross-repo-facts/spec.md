@@ -198,10 +198,10 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered. Statuses:
 | FR-CGR-01 | Sync MUST extract a code map for each configured code repository — during sync only, never on the query path — and MUST keep it keyed by the repository's commit; a re-sync at an unchanged commit MUST NOT re-extract or rewrite its rows. | done |
 | FR-CGR-02 | The code graph MUST be built from the stored code map and MUST hold structural nodes — endpoint, job, queue, event, topic, producer, consumer, service — and structural edges — call, import, emit, subscribe, route, relay, redirect, transform. It MUST hold structure, never code text. | done |
 | FR-CGR-03 | Every code-graph row MUST carry evidence — file, line, and the blob identity of the version it was extracted from — so a caller can fetch the real resource; the layer MUST NOT store code lines. | done |
-| FR-CGR-04 | Endpoint route paths MUST be recovered deterministically — from contract artifacts and route registrations — so path-based questions can match endpoints without inference. | planned |
+| FR-CGR-04 | Endpoint route paths MUST be recovered deterministically — from contract artifacts and route registrations — so path-based questions can match endpoints without inference. | done |
 | FR-CGR-05 | The code graph MUST be fully derivable and rebuildable from the stored code maps: a rebuild MUST replace per-commit rows in a single transaction, so a reader sees the old layer or the new one, never a partial one. | done |
-| FR-CGR-06 | Code-graph rows MUST obey capability 005's visibility model as their RBAC: a row is visible exactly when its source repository's source is visible to the caller (the pattern FR-CHK-06 and FR-REL-06 establish for entries, extended to this layer). No new authorization concept is introduced. | planned |
-| FR-CGR-07 | The direct consumers and dependencies of any code-graph row MUST be retrievable through a read-only door, bounded in result count and filtered by visibility (FR-CGR-06). | planned |
+| FR-CGR-06 | Code-graph rows MUST obey capability 005's visibility model as their RBAC: a row is visible exactly when its source repository's source is visible to the caller (the pattern FR-CHK-06 and FR-REL-06 establish for entries, extended to this layer). No new authorization concept is introduced. | done |
+| FR-CGR-07 | The direct consumers and dependencies of any code-graph row MUST be retrievable through a read-only door, bounded in result count and filtered by visibility (FR-CGR-06). | done |
 
 ### System entries — `FR-SYS`
 
@@ -234,21 +234,21 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered. Statuses:
 
 | id | Requirement | Status |
 |---|---|---|
-| FR-ANS-01 | An impact question MUST be answered as a transitive walk: direct consumers first, each with evidence, then transitive consumers — the full blast radius — with direct and transitive hops marked. | planned |
-| FR-ANS-02 | An impact answer MUST group results per project, attach owning teams from catalog data, and surface stored conditions and edge cases along the walk. | planned |
+| FR-ANS-01 | An impact question MUST be answered as a transitive walk: direct consumers first, each with evidence, then transitive consumers — the full blast radius — with direct and transitive hops marked. | done |
+| FR-ANS-02 | An impact answer MUST group results per project, attach owning teams from catalog data, and surface stored conditions and edge cases along the walk. | partial |
 | FR-ANS-03 | Flow and event-trace questions MUST be answered by deterministic assembly over facts, code-graph edges and catalog documents — no model call at question time. | planned |
-| FR-ANS-04 | Every hop of every walk MUST pass the visibility filter: rows the caller cannot see MUST NOT appear, directly or transitively, and an answer with nothing visible MUST read as not-found, indistinguishable from a nonexistent target. | planned |
-| FR-ANS-05 | Walks MUST be bounded — a depth cap and a result cap — and cycles MUST terminate; a dense graph MUST NOT be able to stall the database with unbounded exploration. | planned |
-| FR-ANS-06 | Answer tools MUST be read-only front doors; nothing they expose MAY write the catalog, the code graph or the decision store (the nothing-a-model-can-call-writes rule). | planned |
+| FR-ANS-04 | Every hop of every walk MUST pass the visibility filter: rows the caller cannot see MUST NOT appear, directly or transitively, and an answer with nothing visible MUST read as not-found, indistinguishable from a nonexistent target. | done |
+| FR-ANS-05 | Walks MUST be bounded — a depth cap and a result cap — and cycles MUST terminate; a dense graph MUST NOT be able to stall the database with unbounded exploration. | done |
+| FR-ANS-06 | Answer tools MUST be read-only front doors; nothing they expose MAY write the catalog, the code graph or the decision store (the nothing-a-model-can-call-writes rule). | done |
 
 ### Non-functional — `NFR-CRF`
 
 | id | Requirement | Status |
 |---|---|---|
-| NFR-CRF-01 | Answer assembly MUST wait on nothing but the catalog database — the guarantee search makes (NFR-PRF-02): with the model endpoint down, every stored answer is served unchanged. | planned |
+| NFR-CRF-01 | Answer assembly MUST wait on nothing but the catalog database — the guarantee search makes (NFR-PRF-02): with the model endpoint down, every stored answer is served unchanged. | done |
 | NFR-CRF-02 | Extraction cost MUST scale with the repositories and commits a run processes, never with the size of the catalog. | done |
-| NFR-CRF-03 | The code graph MUST sit behind a port in `application/`, so the store is a replaceable adapter and no use case names a database (the rule NFR-GRP-03 establishes). | planned |
-| NFR-CRF-04 | The layer MUST be designed for 10³–10⁴ nodes per repository and sparse cross-repo facts; plain relational tables are the default, and a dedicated graph database is out of scope until a revisit trigger in [research.md](research.md) is met. | planned |
+| NFR-CRF-03 | The code graph MUST sit behind a port in `application/`, so the store is a replaceable adapter and no use case names a database (the rule NFR-GRP-03 establishes). | done |
+| NFR-CRF-04 | The layer MUST be designed for 10³–10⁴ nodes per repository and sparse cross-repo facts; plain relational tables are the default, and a dedicated graph database is out of scope until a revisit trigger in [research.md](research.md) is met. | done |
 
 ### Key Entities
 

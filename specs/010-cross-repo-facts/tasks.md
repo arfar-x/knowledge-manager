@@ -113,38 +113,38 @@ to `partial` (grouping + teams; conditions surface with phase 2's facts)
 
 ### Tests first
 
-- [ ] T018 [P] [US2] Recovery-pass tests: route registrations per language
+- [x] T018 [P] [US2] Recovery-pass tests: route registrations per language
   fixture → `endpoint` nodes with evidence; task decorators → `job` nodes;
   path-like literals at call sites recorded as url references; matching
   normalizes parameter segments both ways and never matches concrete-
   against-parameter — `tests/adapters/test_recovery_pass.py`
-- [ ] T019 [P] [US2] Walk tests: direct vs transitive marking, cycle
+- [x] T019 [P] [US2] Walk tests: direct vs transitive marking, cycle
   termination, depth and result caps, per-project grouping with owning
   teams, visibility at every hop (invisible hop reads not-found, never
   revealed — SC-003), truncation reported —
   `tests/application/test_impact.py`
-- [ ] T020 [US2] Integration: the walk SQL over real Postgres with the
+- [x] T020 [US2] Integration: the walk SQL over real Postgres with the
   visibility matrix and a cyclic graph — extends
   `tests/integration/test_code_graph_store.py`
 
 ### Implementation
 
-- [ ] T021 [US2] Recovery pass in the extractor adapter (route scan, job
+- [x] T021 [US2] Recovery pass in the extractor adapter (route scan, job
   scan, url references — plan P-2) and cross-repo matching in the build
   path (url references against every indexed repository's endpoints;
   evidence on both sides) — `graphify_extractor.py`,
   `index_repositories.py` (FR-CGR-04)
-- [ ] T022 [US2] Store read side: `find_targets` and the bounded walk with
+- [x] T022 [US2] Store read side: `find_targets` and the bounded walk with
   the `_visible_sql` predicate at every hop — `postgres_code_graph.py`
   (FR-CGR-07, NFR-CRF-03)
-- [ ] T023 [US2] Impact use case: BFS over the walk port, caps as module
+- [x] T023 [US2] Impact use case: BFS over the walk port, caps as module
   constants (plan P-7), grouping, team attachment —
   `src/kb/application/use_cases/impact.py` (FR-ANS-01, FR-ANS-02 partial,
   FR-ANS-04, FR-ANS-05)
-- [ ] T024 [US2] MCP tool `kb_impact` per contracts/mcp-tools.md —
+- [x] T024 [US2] MCP tool `kb_impact` per contracts/mcp-tools.md —
   `src/kb/adapters/inbound/mcp_server.py` (FR-ANS-06; description rules
   from capability 003)
-- [ ] T025 [US2] Flip: FR-CGR-04, FR-CGR-07, FR-ANS-01, FR-ANS-04,
+- [x] T025 [US2] Flip: FR-CGR-04, FR-CGR-07, FR-ANS-01, FR-ANS-04,
   FR-ANS-05, FR-ANS-06, NFR-CRF-01, NFR-CRF-03 to `done`; FR-ANS-02 to
   `partial`
 

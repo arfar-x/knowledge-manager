@@ -47,9 +47,11 @@ catalogued only in that language, so a question that reaches the catalog in
 another one finds nothing; the rankings of both are combined.
 
 The graph tools may be the first call: `kb_entity` answers "what is X?" from
-stored data, and `kb_related` returns one entry's typed relations. The doors
-are independent -- a graph miss never requires a search, and a search never
-requires a graph call.
+stored data, `kb_related` returns one entry's typed relations, and `kb_impact`
+answers "what breaks if I change this?" -- the code graph's blast radius of a
+route, endpoint or symbol. Each hop of the walk carries its evidence. The
+doors are independent -- a graph miss never requires a search, and a search
+never requires a graph call.
 """
 
 
@@ -115,6 +117,19 @@ fetch hint or `kb_get` to read the real document before relying on a claim.
 An edge appears only when both of its entries are visible to you.
 """
 
+IMPACT_DESCRIPTION = """\
+What breaks if you change one thing: the structural blast radius of a route
+path, endpoint or symbol, over the code graph.
+
+Returns the resolved target(s), then every consumer found climbing outward --
+each hop marked direct (level 1) or transitive, with the relation and the
+evidence of the edge that connects it -- and the same hops grouped per
+project with that project's system entry and owning team. Caps bound the
+climb; `truncated` says when one did. A hop is a stored claim with evidence
+pointing at the real code, not live truth: follow the evidence or `kb_get`
+the project's entry before relying on a hop. A target matching nothing, or
+nothing you can see, reads not_found.
+"""
 
 #: Decides who a request speaks for. Called once per tool call, and must not
 #: raise -- anything it cannot decide is `Caller.anonymous()`.
@@ -298,6 +313,32 @@ def build_app(
             "neighbors": [n.model_dump(mode="json") for n in view.neighbors],
             "chunks": [dict(c) for c in view.chunks],
         }
+
+    @app.tool(description=IMPACT_DESCRIPTION)
+    def kb_impact(target: str, depth: int | None = None, limit: int | None = None) -> dict[str, Any]:
+        """What breaks if you change one thing: the code graph's blast radius.
+
+        Args:
+            target: A route path (`/v1/...`), an endpoint or a symbol name,
+                as the asker phrased it.
+            depth: How many hops to climb; the store caps regardless.
+            limit: Maximum results; the store caps regardless.
+
+        Returns the resolved targets and every consumer found, each hop with
+        its connecting edge's relation and evidence, grouped per project with
+        the owning team when the catalog holds one. Each hop is stored
+        evidence, not live truth: read the code or the project's entry before
+        acting on it. A not-found result means nothing matches, or nothing
+        the caller can see.
+        """
+        try:
+            answers = container.impact.execute(
+                target, caller=caller(), depth=depth, limit=limit
+            )
+        except Exception as exc:  # database down, connection dropped, ...
+            logger.exception("kb_impact failed")
+            return {"error": {"type": "catalog_unavailable", "message": str(exc).strip()}}
+        return answers.tool_payload()
 
     return app
 

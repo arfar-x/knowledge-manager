@@ -281,3 +281,195 @@ def test_clear_project_takes_every_claim_about_it(code_store):
     nodes, edges = snapshot(code_store)
     assert {row["node_key"] for row in nodes} == {"fn_x"}  # b's node stays
     assert edges == []  # the claim about the retired project went with it
+
+
+# -- the read side: visibility inside the queries (FR-CGR-06) -------------------
+
+
+@pytest.fixture()
+def two_sources(store, code_store):
+    store.apply_visibility(
+        {"open": SourceAccess(), "closed": SourceAccess(groups=["eng"])},
+        at=datetime(2026, 12, 18, tzinfo=timezone.utc),
+    )
+    # org/open serves an endpoint; org/closed consumes it from a hidden repo.
+    code_store.replace_graph(
+        "open", "org/open", commit="c1",
+        nodes=(stored_node("open", "org/open", "endpoint:/v1/x", "endpoint", "/v1/x"),),
+        edges=(),
+    )
+    code_store.replace_graph(
+        "closed", "org/closed", commit="c1",
+        nodes=(stored_node("closed", "org/closed", "fn_x", "function", "x()"),),
+        edges=(cross("closed", "org/closed", "fn_x", "open", "org/open", "endpoint:/v1/x"),),
+    )
+    return code_store
+
+
+def test_a_row_is_visible_exactly_when_its_source_is(two_sources):
+    # Covers: FR-CGR-06
+    operator = Caller.operator_tool()
+    anonymous = Caller.anonymous()
+    member = Caller.in_groups(["eng"])
+
+    # The hidden repo's node: nobody but the group and the operator.
+    assert two_sources.find_targets("fn_x", caller=anonymous, limit=10) == ()
+    assert len(two_sources.find_targets("fn_x", caller=member, limit=10)) == 1
+    assert len(two_sources.find_targets("fn_x", caller=operator, limit=10)) == 1
+    # The open repo's node: everyone.
+    assert len(two_sources.find_targets("endpoint:/v1/x", caller=anonymous, limit=10)) == 1
+
+
+def test_a_consumers_hop_passes_the_filter_at_both_ends(two_sources):
+    # Covers: FR-CGR-06
+    # The consumer lives in the hidden repo: for the anonymous caller the
+    # hop reads not there, even though the target itself is visible.
+    targets = two_sources.find_targets(
+        "endpoint:/v1/x", caller=Caller.operator_tool(), limit=10
+    )
+    assert len(targets) == 1
+    assert two_sources.consumers_of(targets, caller=Caller.anonymous(), limit=10) == ()
+    assert len(
+        two_sources.consumers_of(targets, caller=Caller.in_groups(["eng"]), limit=10)
+    ) == 1
+    assert len(two_sources.consumers_of(targets, caller=Caller.operator_tool(), limit=10)) == 1
+
+
+def test_the_read_side_stays_bounded_at_repository_scale(code_store):
+    # Covers: NFR-CRF-04
+    # 10^3 nodes in one repository -- the design's stated scale -- and the
+    # reads stay bounded: indexed lookups, no scan of every row.
+    many = tuple(
+        stored_node("git-src", "org/big", f"fn_{i}", "function", f"f{i}()")
+        for i in range(1200)
+    )
+    code_store.replace_graph("git-src", "org/big", commit="c1", nodes=many, edges=())
+    hits = code_store.find_targets("fn_1199", caller=Caller.operator_tool(), limit=10)
+    assert [n.node_key for n in hits] == ["fn_1199"]
+    # A query that matches nothing exactly returns nothing -- bounded and
+    # cheap, not a full scan surfaced to the caller.
+    assert code_store.find_targets("no-such-node", caller=Caller.operator_tool(), limit=5) == ()
+
+
+def test_a_path_question_matches_an_endpoint_across_parameter_syntaxes(code_store):
+    # Covers: FR-CGR-04 (the read half: a path-based question matches the
+    # endpoint without inference -- the domain's normalization, run over
+    # stored rows)
+    code_store.replace_graph(
+        "git-src", "org/a", commit="c1",
+        nodes=(
+            stored_node("git-src", "org/a", "endpoint:/v1/x", "endpoint", "/v1/{id}/list"),
+            stored_node("git-src", "org/a", "plain", "function", "f()"),
+        ),
+        edges=(),
+    )
+    caller = Caller.operator_tool()
+    # The asker's own phrasing -- a template segment in another syntax.
+    hits = code_store.find_targets("/v1/${id}/list", caller=caller, limit=10)
+    assert [n.node_key for n in hits] == ["endpoint:/v1/x"]
+    # A concrete segment never matches a parameter one: a missed edge, never
+    # a wrong one.
+    assert code_store.find_targets("/v1/42/list", caller=caller, limit=10) == ()
+
+
+# -- the walk SQL over a cyclic graph, under the visibility matrix ---------------
+
+
+@pytest.fixture()
+def cyclic_matrix(store, code_store):
+    """Three sources -- open to everyone, `eng` to a group, `secret` to
+    another -- and a cyclic consumer graph over them:
+
+        worker(secret) --call--> relay(eng) --call--> endpoint(open)
+        caller(open)    --call--> endpoint        caller --call--> relay
+
+    Climbing from the endpoint reaches caller and relay, then worker -- and
+    caller again through the cycle's back edge.
+    """
+    store.apply_visibility(
+        {
+            "open": SourceAccess(),
+            "eng": SourceAccess(groups=["eng"]),
+            "secret": SourceAccess(groups=["secret"]),
+        },
+        at=datetime(2026, 12, 18, tzinfo=timezone.utc),
+    )
+    code_store.replace_graph(
+        "open", "org/open", commit="c1",
+        nodes=(
+            stored_node("open", "org/open", "endpoint", "endpoint", "/v1/x"),
+            stored_node("open", "org/open", "caller", "function", "caller()"),
+        ),
+        edges=(
+            # caller consumes the endpoint (within-repo) and the relay
+            # (cross-repo): the cycle's back edge from the walk's view.
+            CodeEdge(
+                source_id="open", project_path="org/open", relation="call",
+                from_key="caller", to_source_id="open", to_project_path="org/open",
+                to_key="endpoint", confidence=Confidence.EXTRACTED, evidence=ev(),
+            ),
+            CodeEdge(
+                source_id="open", project_path="org/open", relation="call",
+                from_key="caller", to_source_id="eng", to_project_path="org/eng",
+                to_key="relay", confidence=Confidence.EXTRACTED, evidence=ev(),
+            ),
+        ),
+    )
+    code_store.replace_graph(
+        "eng", "org/eng", commit="c1",
+        nodes=(stored_node("eng", "org/eng", "relay", "function", "relay()"),),
+        edges=(cross("eng", "org/eng", "relay", "open", "org/open", "endpoint"),),
+    )
+    code_store.replace_graph(
+        "secret", "org/secret", commit="c1",
+        nodes=(stored_node("secret", "org/secret", "worker", "function", "worker()"),),
+        edges=(cross("secret", "org/secret", "worker", "eng", "org/eng", "relay"),),
+    )
+    return code_store
+
+
+def _keys(hits):
+    return {hit.consumer.node_key for hit in hits}
+
+
+def test_the_walk_sql_honours_the_visibility_matrix_at_every_hop(cyclic_matrix):
+    # Covers: FR-ANS-04, FR-CGR-07
+    targets = cyclic_matrix.find_targets(
+        "/v1/x", caller=Caller.operator_tool(), limit=10
+    )
+    assert [t.node_key for t in targets] == ["endpoint"]
+
+    anonymous = cyclic_matrix.consumers_of(targets, caller=Caller.anonymous(), limit=10)
+    assert _keys(anonymous) == {"caller"}, "the hidden hops read not there"
+
+    eng_member = cyclic_matrix.consumers_of(
+        targets, caller=Caller.in_groups(["eng"]), limit=10
+    )
+    assert _keys(eng_member) == {"caller", "relay"}, "the relay, but not the secret worker"
+
+    operator = cyclic_matrix.consumers_of(
+        targets, caller=Caller.operator_tool(), limit=10
+    )
+    assert _keys(operator) == {"caller", "relay"}
+
+
+def test_the_walk_sql_reads_a_cycle_and_stays_bounded(cyclic_matrix):
+    # Covers: FR-ANS-05
+    # The second level climbs from the first level's hits and runs into the
+    # cycle's back edge (caller consumes the relay too): the query returns
+    # the back edge -- deduplication is the walk's job, not the store's --
+    # and the limit caps what comes back.
+    targets = cyclic_matrix.find_targets(
+        "/v1/x", caller=Caller.operator_tool(), limit=10
+    )
+    first = cyclic_matrix.consumers_of(
+        targets, caller=Caller.operator_tool(), limit=10
+    )
+    second = cyclic_matrix.consumers_of(
+        [hit.consumer for hit in first], caller=Caller.operator_tool(), limit=10
+    )
+    assert _keys(second) == {"worker", "caller"}, "the back edge is returned, once"
+    capped = cyclic_matrix.consumers_of(
+        targets, caller=Caller.operator_tool(), limit=1
+    )
+    assert len(capped) == 1, "the store's cap bounds the hop"

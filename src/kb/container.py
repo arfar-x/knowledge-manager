@@ -15,6 +15,7 @@ from kb.application.ports.clock import SystemClock
 from kb.application.ports.summarizer import SummaryDraft
 from kb.application.use_cases.entity_hub import EntityHub
 from kb.application.use_cases.get_entry import GetEntry
+from kb.application.use_cases.impact import ImpactWalk
 from kb.application.use_cases.reconcile_document import ReconcileDocument
 from kb.application.use_cases.related_context import RelatedContext
 from kb.application.use_cases.search_catalog import SearchCatalog
@@ -68,6 +69,9 @@ class Container:
     #: indexing run after a sync, read by the question doors. None until
     #: wired; the scheduler's indexing hook uses it.
     code_graph: Any = None
+    #: `kb_impact`: the bounded walk over the code layer, answering "what
+    #: breaks if I change this?" from stored data alone.
+    impact: Any = None
     #: Closes whatever else was opened for the above.
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
@@ -140,6 +144,7 @@ def build(settings: Settings | None = None) -> Container:
         heartbeats=PostgresHeartbeat(beat_connection),
         forms=PostgresFormRecords(store.connection),
         code_graph=code_graph,
+        impact=ImpactWalk(code_graph, entries=store),
         _closers=[beat_connection.close],
     )
 

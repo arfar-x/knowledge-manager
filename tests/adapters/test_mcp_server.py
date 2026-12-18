@@ -1,7 +1,7 @@
 """The tool surface an agent sees.
 
 What matters here is not that fastmcp works, but that the surface is the one the
-spec promises: two read-only tools, arguments a model can fill in without
+spec promises: the read-only tools, arguments a model can fill in without
 reading the spec, and a structured error instead of an exception when the
 catalog is down.
 """
@@ -16,11 +16,19 @@ import pytest
 from kb.adapters.inbound.mcp_server import INSTRUCTIONS, build_app
 from kb.application.use_cases.entity_hub import EntityHub
 from kb.application.use_cases.get_entry import GetEntry
+from kb.application.use_cases.impact import ImpactWalk
 from kb.application.use_cases.related_context import RelatedContext
 from kb.application.use_cases.search_catalog import SearchCatalog
+from kb.domain.code_graph import CodeEdge, CodeNode, Confidence, Evidence
 from kb.domain.entry import Entry, EntryType, Location
 from kb.domain.graph import Chunk, Edge
-from tests.application.fakes import FakeClock, FakeEntryStore, FakeGraphStore
+from kb.domain.identity import entry_id_for
+from tests.application.fakes import (
+    FakeClock,
+    FakeCodeGraphStore,
+    FakeEntryStore,
+    FakeGraphStore,
+)
 
 NOW = datetime(2026, 9, 24, 12, 0, tzinfo=timezone.utc)
 
@@ -46,6 +54,8 @@ class StubContainer:
         self.graph = FakeGraphStore(store)
         self.entity_hub = EntityHub(store)
         self.related = RelatedContext(store, self.graph)
+        self.code_graph = FakeCodeGraphStore(store)
+        self.impact = ImpactWalk(self.code_graph, entries=store)
 
 
 @pytest.fixture()
@@ -66,12 +76,15 @@ def call(app, tool_name, **arguments):
     return asyncio.run(tool.run(arguments)).structured_content
 
 
-def test_exactly_four_read_only_tools_are_exposed(tools):
-    # Covers: FR-MCP-01
+def test_exactly_the_read_only_tools_are_exposed(tools):
+    # Covers: FR-MCP-01, FR-ANS-06
     # Anything that writes belongs to the operator CLI, not to a model. The
-    # two graph tools amend capability 003's "exactly two" (D-6, recorded in
-    # specs/003-front-doors/spec.md in the same change).
-    assert set(tools) == {"kb_search", "kb_get", "kb_entity", "kb_related"}
+    # graph tools amend capability 003's "exactly two" (D-6, recorded in
+    # specs/003-front-doors/spec.md in the same change); `kb_impact` joins
+    # the same way in capability 010.
+    assert set(tools) == {
+        "kb_search", "kb_get", "kb_entity", "kb_related", "kb_impact",
+    }
 
 
 def test_the_tool_schemas_tell_a_model_how_to_call_them(tools):
@@ -296,3 +309,78 @@ def test_kb_related_returns_neighbors_with_provenance_and_fetch_hints():
     assert payload["chunks"] == [{"position": 1, "text": "Retries run three times."}]
 
     assert call(app, "kb_related", id="nope")["error"]["type"] == "not_found"
+
+
+def test_the_impact_tool_schema_tells_a_model_how_to_call_it(tools):
+    # Covers: FR-MCP-02
+    impact = tools["kb_impact"]
+    assert set(impact.parameters["properties"]) == {"target", "depth", "limit"}
+    assert impact.parameters["required"] == ["target"]
+    # The description carries what the docstring cannot: what the answer is,
+    # and how much to trust a single hop.
+    assert "blast radius" in impact.description
+    assert "kb_get" in impact.description  # the way out of a hop
+
+
+def test_kb_impact_answers_what_breaks_with_the_walks_evidence():
+    # Covers: FR-ANS-01, FR-ANS-02
+    store = FakeEntryStore()
+    store.upsert(
+        Entry(
+            id=entry_id_for("open", "org/open"),
+            type=EntryType.SYSTEM,
+            title={"en": "org/open"},
+            location=Location(
+                kind="gitlab", ref={"project": "org/open"},
+                url="https://git.example.com/org/open",
+            ),
+            source_id="open",
+            owner_team="platform",
+        )
+    )
+    container = StubContainer(store)
+    ev = Evidence(file="handler.py", line=7, blob="c" * 40)
+    container.code_graph.nodes.extend(
+        [
+            CodeNode(
+                source_id="open", project_path="org/open", node_key="endpoint",
+                kind="endpoint", label="/v1/things", evidence=ev,
+            ),
+            CodeNode(
+                source_id="open", project_path="org/open", node_key="handler",
+                kind="function", label="handler()", evidence=ev,
+            ),
+        ]
+    )
+    container.code_graph.edges.append(
+        CodeEdge(
+            source_id="open", project_path="org/open", relation="call",
+            from_key="handler", to_source_id="open", to_project_path="org/open",
+            to_key="endpoint", confidence=Confidence.EXTRACTED, evidence=ev,
+        )
+    )
+    app = build_app(container)
+
+    payload = call(app, "kb_impact", target="/v1/things")
+    assert payload["status"] == "ok"
+    (hop,) = payload["hops"]
+    assert hop["node_key"] == "handler"
+    assert hop["direct"] is True and hop["level"] == 1
+    assert hop["relation"] == "call"
+    assert hop["evidence"]["line"] == 7  # the connecting edge's evidence
+    (group,) = payload["projects"]
+    assert group["owner_team"] == "platform"
+    assert group["system_entry_id"] == entry_id_for("open", "org/open")
+    assert payload["truncated"] is False
+    assert payload["caps"] == {"depth": 5, "results": 200}
+    # Read-only: the walk wrote nothing to the catalog.
+    assert store.upserts == 1
+
+
+def test_kb_impact_reads_not_found_without_revealing():
+    # Covers: FR-ANS-04
+    app = build_app(StubContainer(FakeEntryStore()))
+    payload = call(app, "kb_impact", target="/v1/secrets")
+    assert payload["error"]["type"] == "not_found"
+    # The payload names nothing -- not even the query it was asked with.
+    assert "/v1/secrets" not in str(payload)

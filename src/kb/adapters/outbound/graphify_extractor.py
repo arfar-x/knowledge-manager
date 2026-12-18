@@ -10,6 +10,10 @@ evidence computed from the archive itself -- the git blob identity of the
 file it was read from, at no extra request -- and anything the tool grows
 that the draft cannot hold (rationale nodes, dangling edges, malformed
 relations) is dropped and counted, never fatal.
+
+The recovery pass that recovers endpoints, jobs and call-site url references
+is US2's work on this adapter; the tool alone drops URL literals (spike
+finding, plan P-2).
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ import io
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -141,8 +146,9 @@ class GraphifyExtractor:
                     f"the extraction produced no readable graph.json: {exc}"
                 ) from exc
             # Built while the tree still exists: evidence hashes the files
-            # the rows point into (FR-CGR-03).
-            return _build_draft(graph, root=root, commit=commit)
+            # the rows point into (FR-CGR-03), and the recovery pass scans
+            # the same tree for what the tool drops (plan P-2).
+            return recover(root, _build_draft(graph, root=root, commit=commit))
 
     def _run(self, root: Path, out: Path) -> None:
         argv = [*self._command, "extract", str(root),
@@ -255,3 +261,183 @@ def _build_draft(graph: Any, *, root: Path, commit: str) -> CodeMapDraft:
             dropped_nodes, dropped_edges,
         )
     return CodeMapDraft(commit=commit, nodes=tuple(nodes), edges=tuple(edges))
+
+# -- the recovery pass (plan P-2) -------------------------------------------------
+#
+# The tool's graph carries no HTTP semantics: route decorators, task
+# decorators and call-site url literals are invisible to it. The adapter,
+# which alone sees the checkout, recovers them deterministically -- regex
+# over source files, no inference -- so path-based questions match endpoints
+# without a model (FR-CGR-04).
+
+#: Source files the pass reads. A framework whose registration syntax is not
+#: here is simply not recovered yet: a missed endpoint, never a wrong one.
+_SOURCE_SUFFIXES = (".py", ".js", ".jsx", ".ts", ".tsx", ".php")
+
+#: Directories never scanned: dependencies and build output are not the
+#: project's own contracts.
+_SKIP_DIRS = frozenset({
+    "node_modules", "vendor", "dist", "build", "target", "out",
+    ".venv", "venv", "__pycache__", ".tox", "site-packages", ".git",
+})
+
+#: A route declaration's file is small; a giant "source" file is not one.
+_MAX_SOURCE_BYTES = 1 << 20
+
+_ROUTE_PATTERNS = (
+    # @app.route("/x"), @router.get('/x'), @bp.post("/x", ...)
+    re.compile(
+        r"@(?:[\w.]+\.)?(?:route|get|post|put|patch|delete|head|options)"
+        r"\(\s*(['\"])([^'\"]+)\1"
+    ),
+    # app.get("/x", handler), router.post('/x', ...)
+    re.compile(
+        r"\b(?:app|router)\.(?:get|post|put|patch|delete|all)"
+        r"\(\s*(['\"])([^'\"]+)\1"
+    ),
+    # Route::get('/x', ...), Route::resource('/x', ...)
+    re.compile(
+        r"\bRoute::(?:get|post|put|patch|delete|any|match|resource)"
+        r"\(\s*(['\"])([^'\"]+)\1"
+    ),
+)
+
+#: Celery's @shared_task / @app.task / @celery.task, APScheduler's
+#: @scheduler.scheduled_job, and their periodic siblings.
+_JOB_DECORATOR = re.compile(
+    r"@(?:[\w.]+\.)?(?:task|shared_task|scheduled_job|periodic_task|cron)\b"
+)
+
+#: The function a decorator labels: the next definition line within a few
+#: lines of it.
+_JOB_NAME = re.compile(
+    r"^\s*(?:export\s+)?(?:(?:async\s+)?def|function)\s+(\w+)"
+    r"|^\s*(?:export\s+)?(?:const|let|var)\s+(\w+)\s*="
+)
+
+#: A path-like string literal: starts with `/`, holds the characters a route
+#: or url path is made of. What it *means* is the matcher's business (plan
+#: P-2): a literal that matches no endpoint simply produces no edge.
+_PATH_LITERAL = re.compile(
+    r"(['\"])(/[A-Za-z0-9_\-./${}:%<>?=&~+]+)\1"
+)
+
+
+def _source_files(root: Path) -> list[Path]:
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
+        for name in sorted(filenames):
+            path = Path(dirpath) / name
+            if path.suffix.lower() not in _SOURCE_SUFFIXES:
+                continue
+            try:
+                if path.stat().st_size > _MAX_SOURCE_BYTES:
+                    continue
+            except OSError:
+                continue
+            found.append(path)
+    return sorted(found)
+
+
+def _job_label(lines: list[str], index: int) -> str:
+    """The name the decorated function carries, when the lines after the
+    decorator give one up; the place itself otherwise."""
+    for line in lines[index + 1:index + 13]:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith("@"):
+            continue
+        match = _JOB_NAME.match(line)
+        if match:
+            return next(group for group in match.groups() if group)
+    return ""
+
+
+def recover(root: Path, draft: CodeMapDraft) -> CodeMapDraft:
+    """The deterministic recovery pass over the checkout (plan P-2):
+    route registrations become `endpoint` nodes, task decorators `job`
+    nodes, and path-like literals at call sites become url references --
+    each with the file, line and blob identity the draft's rules demand
+    (FR-CGR-03, FR-CGR-04). What is already in the draft is never touched;
+    a recovered key that collides is skipped, not renamed."""
+    if not root.is_dir():
+        return draft
+    nodes = list(draft.nodes)
+    url_refs = list(draft.url_refs)
+    taken = {node.node_key for node in nodes}
+    # Attribution map: every node the tool placed, by file and line. A call
+    # site belongs to the nearest preceding definition in its file -- or to
+    # the file itself, or it is dropped (a url reference points at a node by
+    # construction).
+    placed: dict[str, list[tuple[int, str]]] = {}
+    file_nodes: dict[str, str] = {}
+    for node in nodes:
+        if node.evidence.line is not None:
+            placed.setdefault(node.evidence.file, []).append(
+                (node.evidence.line, node.node_key)
+            )
+        if node.kind == "file":
+            file_nodes[node.evidence.file] = node.node_key
+    for locations in placed.values():
+        locations.sort()
+
+    blobs: dict[str, str] = {}
+
+    def owner_for(file: str, line: int) -> str | None:
+        best: str | None = None
+        for candidate_line, key in placed.get(file, ()):
+            if candidate_line <= line:
+                best = key  # sorted: the last one that fits is the nearest
+            else:
+                break
+        return best or file_nodes.get(file)
+
+    for path in _source_files(root):
+        try:
+            content = path.read_bytes()
+        except OSError:
+            continue
+        rel = path.relative_to(root).as_posix()
+        if rel not in blobs:
+            blobs[rel] = blob_sha(content)
+        blob = blobs[rel]
+        lines = content.decode("utf-8", errors="replace").splitlines()
+        route_lines: set[int] = set()
+        for number, line in enumerate(lines, 1):
+            for pattern in _ROUTE_PATTERNS:
+                match = pattern.search(line)
+                if not match or not match.group(2).startswith("/"):
+                    continue
+                route_lines.add(number)
+                key = f"endpoint:{rel}:{number}"
+                if key in taken:
+                    continue
+                taken.add(key)
+                nodes.append(CodeNodeDraft(
+                    node_key=key, kind="endpoint", label=match.group(2),
+                    evidence=Evidence(file=rel, line=number, blob=blob),
+                ))
+            if _JOB_DECORATOR.search(line):
+                key = f"job:{rel}:{number}"
+                if key not in taken:
+                    taken.add(key)
+                    nodes.append(CodeNodeDraft(
+                        node_key=key, kind="job",
+                        label=_job_label(lines, number - 1) or f"job {rel}:{number}",
+                        evidence=Evidence(file=rel, line=number, blob=blob),
+                    ))
+        for number, line in enumerate(lines, 1):
+            if number in route_lines:
+                continue  # a declaration, not a call site
+            for match in _PATH_LITERAL.finditer(line):
+                owner = owner_for(rel, number)
+                if owner is None:
+                    continue
+                url_refs.append(UrlRef(
+                    value=match.group(2), node_key=owner, file=rel,
+                    line=number, blob=blob,
+                ))
+    return CodeMapDraft(
+        commit=draft.commit, nodes=tuple(nodes), edges=draft.edges,
+        url_refs=tuple(url_refs),
+    )
