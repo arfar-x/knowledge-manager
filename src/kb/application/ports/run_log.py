@@ -120,7 +120,7 @@ class RunLog(Protocol):
         self,
         *,
         source_id: str | None = None,
-        status: RunStatus | None = None,
+        statuses: Sequence[RunStatus] | None = None,
         mode: str | None = None,
         before_id: int | None = None,
         limit: int = 50,

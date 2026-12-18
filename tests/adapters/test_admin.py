@@ -556,6 +556,20 @@ def test_the_issues_view_gathers_failures_rejections_and_gaps(client, world):
     assert data["summarizer"] is None or "state" in data["summarizer"]
 
 
+def test_the_issues_view_finds_a_failed_run_beyond_the_newest_hundred(client, world):
+    # Covers: FR-ADM-10
+    # The overview counts a failure for a whole day; the issues view must not
+    # lose it behind a hundred runs that succeeded since.
+    finished(world, error="wiki is down")
+    for _ in range(120):
+        finished(world, created=1)
+
+    data = client.get("/api/issues").json()
+
+    assert [r["status"] for r in data["runs"]] == ["error"]
+    assert data["runs"][0]["error"] == "wiki is down"
+
+
 def test_a_source_missing_its_credentials_is_called_out_by_variable_name(client, world):
     # Covers: FR-ADM-10
     world.sources_file.write_text(CONFIG.replace("enabled: false", "enabled: true"), encoding="utf-8")

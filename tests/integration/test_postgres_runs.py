@@ -105,12 +105,19 @@ def test_runs_are_listed_newest_first_filtered_and_paged(runs):
     ids = []
     for index, source in enumerate(["a", "b", "a", "b", "a"]):
         run_id = start(runs, source=source, at=T0 + timedelta(minutes=index))
-        runs.finish_run(run_id, finished_at=T0, counts={}, error="boom" if index == 4 else None)
+        runs.finish_run(
+            run_id,
+            finished_at=T0,
+            counts={},
+            error="boom" if index == 4 else None,
+            rejected=("b:7: no page id",) if index == 1 else (),
+        )
         ids.append(run_id)
 
     assert [r.id for r in runs.list_runs()] == ids[::-1]
     assert [r.id for r in runs.list_runs(source_id="a")] == [ids[4], ids[2], ids[0]]
-    assert [r.id for r in runs.list_runs(status=RunStatus.ERROR)] == [ids[4]]
+    assert [r.id for r in runs.list_runs(statuses=[RunStatus.ERROR])] == [ids[4]]
+    assert [r.id for r in runs.list_runs(statuses=[RunStatus.ERROR, RunStatus.WARNING])] == [ids[4], ids[1]]
     assert [r.id for r in runs.list_runs(before_id=ids[2], limit=2)] == [ids[1], ids[0]]
     assert runs.get_run(10_000) is None
 

@@ -546,7 +546,9 @@ def build_app(
         except ValueError as exc:
             raise InvalidRequest("status, before and limit must be a known status and numbers") from exc
         found = services.runs.list_runs(
-            source_id=q.get("source") or None, status=status, mode=q.get("mode") or None,
+            source_id=q.get("source") or None,
+            statuses=[status] if status is not None else None,
+            mode=q.get("mode") or None,
             before_id=before, limit=limit,
         )
         limit = max(1, min(limit, 200))
@@ -592,11 +594,12 @@ def build_app(
     async def issues(_: Request) -> Response:
         loaded, error = config()
         beat = services.heartbeats.last_beat()
-        problem_runs = [
-            r
-            for r in services.runs.list_runs(limit=100)
-            if r.status in (RunStatus.ERROR, RunStatus.WARNING)
-        ][:30]
+        # The status filter belongs in the query: scanning the newest runs of
+        # any status would hide a failure behind a hundred since-successful
+        # runs, while the overview keeps counting it.
+        problem_runs = services.runs.list_runs(
+            statuses=[RunStatus.ERROR, RunStatus.WARNING], limit=30
+        )
         missing: list[dict[str, Any]] = []
         if loaded and beat:
             for source in loaded.enabled_sources():

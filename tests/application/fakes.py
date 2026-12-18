@@ -560,7 +560,7 @@ class FakeRunLog:
         self,
         *,
         source_id: str | None = None,
-        status: RunStatus | None = None,
+        statuses: Sequence[RunStatus] | None = None,
         mode: str | None = None,
         before_id: int | None = None,
         limit: int = 50,
@@ -569,7 +569,7 @@ class FakeRunLog:
             run
             for run in reversed(self.runs)
             if (source_id is None or run.source_id == source_id)
-            and (status is None or run.status is status)
+            and (statuses is None or run.status in statuses)
             and (mode is None or mode in (run.mode, run.mechanism))
             and (before_id is None or run.id < before_id)
         ]

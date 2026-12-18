@@ -163,7 +163,7 @@ class PostgresRunLog(_Base):
         self,
         *,
         source_id: str | None = None,
-        status: RunStatus | None = None,
+        statuses: Sequence[RunStatus] | None = None,
         mode: str | None = None,
         before_id: int | None = None,
         limit: int = 50,
@@ -173,7 +173,7 @@ class PostgresRunLog(_Base):
                 f"""
                 SELECT {_RUN_COLUMNS} FROM sync_run
                  WHERE (%(source_id)s::text IS NULL OR source_id = %(source_id)s)
-                   AND (%(status)s::text IS NULL OR status = %(status)s)
+                   AND (%(statuses)s::text[] IS NULL OR status = ANY(%(statuses)s))
                    AND (%(mode)s::text IS NULL OR mode = %(mode)s OR mechanism = %(mode)s)
                    AND (%(before)s::bigint IS NULL OR id < %(before)s)
                  ORDER BY id DESC
@@ -181,7 +181,7 @@ class PostgresRunLog(_Base):
                 """,
                 {
                     "source_id": source_id,
-                    "status": status.value if status else None,
+                    "statuses": [s.value for s in statuses] if statuses else None,
                     "mode": mode,
                     "before": before_id,
                     "limit": max(1, min(limit, 200)),
