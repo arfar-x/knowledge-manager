@@ -247,6 +247,27 @@ def test_the_gitlab_adapter_satisfies_the_port():
     assert isinstance(gitlab, KnowledgeSource)
 
 
+def test_estimate_total_counts_what_a_full_pass_will_present():
+    # Covers: FR-SRC-09
+    project = GitLabProject(
+        path="platform/specs",
+        ref="main",
+        scopes=(GitLabScope(dir=".", patterns=("**/*.md",), exclude=("**/CHANGELOG.md",)),),
+    )
+    gitlab, _ = source(
+        (project,),
+        [
+            StubResponse([blob("a.md"), blob("deep/b.md"), blob("logo.png"), blob("CHANGELOG.md")]),
+            StubResponse([blob("a.md"), blob("deep/b.md"), blob("logo.png"), blob("CHANGELOG.md")]),
+            TextResponse("# A"),
+            TextResponse("# B"),
+        ],
+    )
+
+    assert gitlab.estimate_total() == 2, "patterns and excludes decide the denominator"
+    assert len(list(gitlab.list_all())) == 2, "the estimate is the walk itself"
+
+
 # ------------------------------------------------------------------ groups
 def group_row(path: str) -> dict:
     return {"path_with_namespace": path, "archived": False}

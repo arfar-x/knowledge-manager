@@ -43,6 +43,9 @@ class FormKnowledgeSource:
         record = self._records.get(external_id)
         return to_document(record) if record else None
 
+    def estimate_total(self) -> int | None:
+        return None  # the record count is small and known only after the read
+
     def checkpoint(self) -> str | None:
         return None
 

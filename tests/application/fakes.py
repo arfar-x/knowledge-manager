@@ -456,15 +456,20 @@ class FakeKnowledgeSource:
         documents: Sequence[SourceDocument],
         checkpoint: str | None = None,
         projects: Sequence[GitLabProject] = (),
+        estimate: int | None = None,
     ) -> None:
         self._source_id = source_id
         self._documents = list(documents)
         self._checkpoint = checkpoint
         self._projects = tuple(projects)
+        self._estimate = estimate
 
     @property
     def source_id(self) -> str:
         return self._source_id
+
+    def estimate_total(self) -> int | None:
+        return self._estimate
 
     def effective_projects(self) -> tuple[GitLabProject, ...]:
         return self._projects
@@ -511,13 +516,14 @@ class FakeRunLog:
         mode: str | None = None,
         dry_run: bool = False,
         forced: bool = False,
+        docs_total: int | None = None,
     ) -> int:
         run_id = len(self.runs) + 1
         self.runs.append(
             RunRecord(
                 id=run_id, source_id=source_id, mechanism=mechanism, status=RunStatus.RUNNING,
                 triggered_by=triggered_by, mode=mode, dry_run=dry_run, forced=forced,
-                started_at=started_at,
+                started_at=started_at, docs_total=docs_total,
             )
         )
         return run_id

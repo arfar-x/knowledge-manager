@@ -43,6 +43,9 @@ class RunRecord(BaseModel):
     rejected: tuple[str, ...] = Field(default_factory=tuple)
     checkpoint: str | None = None
     error: str | None = None
+    #: The documents the run expected to present when the source could say
+    #: (FR-ADM-23); None when it could not, or for sources that never can.
+    docs_total: int | None = None
 
     @property
     def duration_ms(self) -> int | None:
@@ -83,6 +86,7 @@ class RunLog(Protocol):
         mode: str | None = None,
         dry_run: bool = False,
         forced: bool = False,
+        docs_total: int | None = None,
     ) -> int:
         """Record that a run has begun and return its id."""
         ...

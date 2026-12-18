@@ -200,6 +200,7 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered.
 | FR-SRC-06 | Adding a source MUST require only one adapter and one config entry. No source's name may appear in `domain/` or `application/`, with one deliberate exception: the fetch-hint map in `entry.py`, where adding a kind means naming a tool a client can call — a decision, not a side effect. | done |
 | FR-SRC-07 | The built-in source `form` MUST present the manual records written in the admin console (capability 006) as documents, so they reach the catalog through the same funnel as every other source (FR-REC-01). A record removed from it MUST be soft-deleted by the next full pass (FR-REC-09), and the scheduler MUST bring the records and the catalog into step by itself when a request to do so was lost. Its text MUST always be kept (capability 001's stored text), and `form` MUST NOT be usable as the id of a configured source. | done |
 | FR-SRC-08 | GitLab: a source MAY name a `group` whose projects it expands at sync time -- subgroups included, archived projects excluded -- and every explicit `projects` entry is kept, an entry winning over a same-path discovery with its own ref and scopes. | done |
+| FR-SRC-09 | A source MAY state how many documents a full pass will present without reading them; a run whose source states a count records it as the run's expected total, and a source that cannot say -- or fails while trying -- is reported as no total, never as a failed run. | done |
 
 ### Source configuration — `FR-CFG`
 

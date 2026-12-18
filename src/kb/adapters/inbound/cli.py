@@ -471,13 +471,25 @@ def _sources_command(args: argparse.Namespace, container: Any) -> dict[str, Any]
     mode = Mode(args.mode)
     checkpoint = container.store.get_checkpoint(source.source_id)
 
+    # The denominator when the source can say it up front (FR-SRC-09): a full
+    # pass, or an incremental one with nothing recorded to compare against.
+    # A source that cannot say -- or fails while trying -- leaves it None and
+    # the run proceeds; the total is a convenience, never a dependency.
+    docs_total: int | None = None
+    if mode is Mode.FULL or checkpoint is None:
+        try:
+            docs_total = source.estimate_total()
+        except Exception:
+            docs_total = None
+
     def report_progress(index: int, document) -> None:
         # One updating line on stderr -- stdout stays exactly the single JSON
-        # document the rest of this module promises. No total is available
-        # (sources yield documents lazily, some paginated), so this is a
-        # running count and the current item, not a percentage.
+        # document the rest of this module promises: a running count, the
+        # current item, and the total when the source stated one.
         label = document.title or document.external_id
-        line = f"\r{args.source}: syncing #{index} -- {label[:60]}"
+        line = f"\r{args.source}: syncing #{index}"
+        line += f"/{docs_total}" if docs_total else ""
+        line += f" -- {label[:60]}"
         print(line.ljust(100), end="", file=sys.stderr, flush=True)
 
     from kb.application.ports.knowledge_source import SourceDocument
@@ -496,6 +508,7 @@ def _sources_command(args: argparse.Namespace, container: Any) -> dict[str, Any]
         mode=mode.value,
         dry_run=args.dry_run,
         forced=args.force,
+        docs_total=docs_total,
     )
     # The run's own log (FR-ADM-23), beside the progress line on stderr: the
     # console's run detail reads these, nobody reads a container's stdout.

@@ -346,6 +346,7 @@ class Scheduler:
             mode=mode,
             dry_run=dry_run,
             forced=forced,
+            docs_total=self._estimate_total(config, source_id, mechanism),
         )
         result, error, was_cancelled = _Result(), None, False
         try:
@@ -393,6 +394,32 @@ class Scheduler:
                 f"summarizer is not usable, so nothing was synced rather than catalogued "
                 f"undescribed (see `kb check`): {problem}"
             )
+
+    def _estimate_total(
+        self, config: SourcesConfig | None, source_id: str | None, mechanism: str
+    ) -> int | None:
+        """How many documents the run will present, when its source can say
+        up front (FR-SRC-09, FR-ADM-23). Only a run that walks everything has
+        a knowable total: an incremental run's is its changed count, which
+        nothing can say before comparing. A source that cannot -- or fails
+        while trying -- yields no total and the run proceeds; the bar is a
+        convenience, never a dependency."""
+        if mechanism not in (JobKind.FULL_SCRAPE.value, JobKind.INCREMENTAL.value):
+            return None
+        if config is None or source_id is None:
+            return None
+        try:
+            if (
+                mechanism == JobKind.INCREMENTAL.value
+                and self._container.store.get_checkpoint(source_id)
+            ):
+                return None
+            from kb.adapters.outbound.source_factory import build_source
+
+            return build_source(config.source(source_id)).estimate_total()
+        except Exception:
+            logger.warning("could not estimate the document total of %s", source_id, exc_info=True)
+            return None
 
     def _execute(
         self,

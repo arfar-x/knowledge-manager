@@ -470,6 +470,20 @@ def test_one_run_is_readable_in_full(client, world):
     assert client.get("/api/runs/abc").status_code == 404
 
 
+def test_the_progress_total_prefers_the_runs_own_estimate(client, world):
+    # Covers: FR-ADM-23
+    finished(world, source="wiki", mechanism="full_scrape", seen=252)
+    running = world.runs.start_run(
+        source_id="wiki", mechanism="full_scrape", started_at=NOW, docs_total=42
+    )
+    assert client.get(f"/api/runs/{running}/lines").json()["progress"]["total"] == 42
+
+    without = world.runs.start_run(source_id="wiki", mechanism="full_scrape", started_at=NOW)
+    assert client.get(f"/api/runs/{without}/lines").json()["progress"]["total"] == 252, (
+        "the last completed full run is the fallback when the source said nothing"
+    )
+
+
 def test_the_schedule_lists_every_mechanism_with_its_last_result(client, world):
     # Covers: FR-ADM-07
     finished(world, created=1, at=NOW - timedelta(minutes=5))
@@ -990,7 +1004,7 @@ def test_an_enabled_source_cannot_have_its_entries_retired_behind_its_back(clien
     assert refused.status_code == 400 and "still enabled" in refused.json()["error"]["message"]
 
 
-# -- the console's copy of the search tool (FR-ADM-24) --------------------------
+# -- the console's copy of the search tool (FR-ADM-23) --------------------------
 
 SEARCH_ENTRY = Entry(
     id="confluence-eng:7",
@@ -1074,7 +1088,7 @@ def test_the_two_doors_agree_hit_for_hit(world):
 
 
 def test_console_search_sees_what_the_tools_anonymous_caller_cannot(search_client):
-    # Covers: FR-ADM-24
+    # Covers: FR-ADM-23
     client, store = search_client
     response = client.post("/api/search", json=SEARCH_ARGUMENTS, headers=CSRF)
     assert [hit["id"] for hit in response.json()["hits"]] == ["confluence-eng:7"]
@@ -1082,7 +1096,7 @@ def test_console_search_sees_what_the_tools_anonymous_caller_cannot(search_clien
 
 
 def test_console_search_refuses_like_the_tool_does(search_client):
-    # Covers: FR-ADM-24
+    # Covers: FR-ADM-23
     client, _ = search_client
     missing = client.post("/api/search", json={"queries": ["refund"]}, headers=CSRF)
     assert missing.status_code == 400

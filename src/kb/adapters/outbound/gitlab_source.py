@@ -222,6 +222,18 @@ class GitLabKnowledgeSource:
                 marks[project.path] = head
         return json.dumps(marks) if marks else None
 
+    def estimate_total(self) -> int:
+        """The in-scope files of every project, counted from tree listings
+        alone -- no file reads, no model calls (FR-SRC-09). Exactly what
+        `list_all` would present, scopes and patterns included, so the
+        denominator of a first run's bar is the run itself."""
+        total = 0
+        for project in self.effective_projects():
+            ref = self._ref_for(project)
+            for scope in project.scopes:
+                total += sum(1 for _ in self._tree(project.path, scope, ref))
+        return total
+
     # -- internals ---------------------------------------------------------
     def _project_id(self, path: str) -> str:
         return quote(path, safe="")

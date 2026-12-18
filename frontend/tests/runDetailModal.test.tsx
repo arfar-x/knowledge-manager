@@ -56,6 +56,7 @@ describe('RunDetailModal logs', () => {
     expect(await screen.findByText('start: full_scrape of confluence-lifeweb')).toBeInTheDocument();
     expect(screen.getByText('#2 -- another page')).toBeInTheDocument();
     expect(screen.getByText(/progress: 2 of ~5 · ~3 left/)).toBeInTheDocument();
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40');
   });
 
   it('says so when a run recorded no lines', async () => {
@@ -63,5 +64,6 @@ describe('RunDetailModal logs', () => {
     render(<RunDetailModal runId={7} onClose={() => {}} />);
 
     expect(await screen.findByText(/recorded no lines/)).toBeInTheDocument();
+    expect(screen.queryByRole('progressbar')).toBeNull();
   });
 });

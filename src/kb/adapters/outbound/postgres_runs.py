@@ -23,7 +23,7 @@ from kb.domain.runs import INTERRUPTED, RunStatus, Trigger, final_status
 _RUN_COLUMNS = (
     "id, source_id, mechanism, status, triggered_by, mode, dry_run, forced, started_at,"
     " finished_at, seen, created, updated, unchanged, revived, missing, summarized,"
-    " content_stored, content_purged, rejected, checkpoint, error"
+    " content_stored, content_purged, rejected, checkpoint, error, docs_total"
 )
 _COUNTS = (
     "seen", "created", "updated", "unchanged", "revived", "missing", "summarized",
@@ -50,16 +50,20 @@ class PostgresRunLog(_Base):
         mode: str | None = None,
         dry_run: bool = False,
         forced: bool = False,
+        docs_total: int | None = None,
     ) -> int:
         with self._connection.transaction(), self._connection.cursor() as cursor:
             cursor.execute(
                 """
                 INSERT INTO sync_run (source_id, mechanism, started_at, status, triggered_by,
-                                      mode, dry_run, forced)
-                VALUES (%s, %s, %s, 'running', %s, %s, %s, %s)
+                                      mode, dry_run, forced, docs_total)
+                VALUES (%s, %s, %s, 'running', %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
-                (source_id, mechanism, started_at, Trigger(triggered_by).value, mode, dry_run, forced),
+                (
+                    source_id, mechanism, started_at, Trigger(triggered_by).value,
+                    mode, dry_run, forced, docs_total,
+                ),
             )
             return cursor.fetchone()["id"]
 

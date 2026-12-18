@@ -94,7 +94,7 @@ class AdminServices:
     graph: Any = None
     #: `RelatedContext`, called with the operator's scope (FR-GRV-03).
     related: Any = None
-    #: `SearchCatalog` (FR-ADM-24): the console's copy of `kb_search`, so an
+    #: `SearchCatalog` (FR-ADM-23): the console's copy of `kb_search`, so an
     #: operator can see exactly what a tool call returns. None unwired.
     search: Any = None
     #: The code layer, read-only for the queue view (specs/010-cross-repo-
@@ -578,9 +578,11 @@ def build_app(
         return _json(views.run_detail(run))
 
     async def run_lines(request: Request) -> Response:
-        # The run's own log lines plus how far it has got (FR-ADM-23). The
-        # total is the last completed full run's seen count: an estimate for
-        # a run in progress, and the only total a lazy source ever gives.
+        # The run's own log lines plus how far it has got (FR-ADM-23,
+        # FR-ADM-23). The total is the run's own expected total when its
+        # source stated one, else the last completed full run's seen count:
+        # an estimate for a run in progress, and the only total a lazy source
+        # ever gives.
         try:
             run_id = int(request.path_params["run_id"])
         except ValueError:
@@ -594,7 +596,11 @@ def build_app(
                 "lines": lines,
                 "progress": {
                     "done": sum(1 for line in lines if line.startswith("#")),
-                    "total": services.runs.last_full_seen(run.source_id, excluding_run=run_id),
+                    "total": (
+                        run.docs_total
+                        if run.docs_total is not None
+                        else services.runs.last_full_seen(run.source_id, excluding_run=run_id)
+                    ),
                 },
             }
         )
@@ -634,7 +640,7 @@ def build_app(
             raise InvalidRequest("limit must be a number") from exc
         return _json({"gaps": services.store.top_misses(limit=limit)})
 
-    # -- the console's copy of the search tool (FR-ADM-24) ----------------------
+    # -- the console's copy of the search tool (FR-ADM-23) ----------------------
     # Same use case, same payload, the operator's scope like every other
     # catalog read here: an operator inspects what an agent's `kb_search`
     # would return, without holding a token for the model-facing door.

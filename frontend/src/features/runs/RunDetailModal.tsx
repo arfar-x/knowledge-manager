@@ -25,6 +25,12 @@ export function RunDetailModal({ runId, now, onClose }: { runId: number; now?: s
     if (el) el.scrollTop = el.scrollHeight;
   }, [lines.data]);
 
+  // The bar (FR-ADM-23): only when a total is known -- the run's own expected
+  // total or the last completed full run's count. Without one there is
+  // nothing honest to draw, and the text below says so.
+  const progress = lines.data?.progress;
+  const pct = progress?.total ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
+
   return (
     <Modal
       title={`Run #${runId}`}
@@ -110,6 +116,17 @@ export function RunDetailModal({ runId, now, onClose }: { runId: number; now?: s
             {lines.data ? (
               lines.data.lines.length ? (
                 <>
+                  {progress?.total ? (
+                    <div
+                      className="mb-1.5 h-1.5 overflow-hidden rounded-full bg-slate-800"
+                      role="progressbar"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={pct}
+                    >
+                      <div className="h-full rounded-full bg-indigo-500" style={{ width: `${pct}%` }} />
+                    </div>
+                  ) : null}
                   <p className="mb-1.5 font-mono text-[11px] text-slate-400">
                     {lines.data.progress.total ? (
                       <>

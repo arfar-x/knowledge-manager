@@ -117,6 +117,12 @@ class ConfluenceKnowledgeSource:
         response.raise_for_status()
         return self._to_document(response.json())
 
+    def estimate_total(self) -> int | None:
+        # No count without listing pages, which is the read the run does
+        # anyway: the wiki gives the progress bar its total only after its
+        # first completed full run (FR-ADM-23's fallback).
+        return None
+
     def checkpoint(self) -> str | None:
         """Confluence's own clock would be better, but CQL exposes no "now".
         The caller stores this after a successful run; a few seconds of overlap

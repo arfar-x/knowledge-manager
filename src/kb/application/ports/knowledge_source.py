@@ -77,3 +77,11 @@ class KnowledgeSource(Protocol):
     def checkpoint(self) -> str | None:
         """The cursor to store after a successful run."""
         ...
+
+    def estimate_total(self) -> int | None:
+        """How many documents a full pass will present, without reading
+        them (FR-SRC-09) -- the denominator of a first run's progress bar.
+        None when the source cannot say; a run then shows progress without a
+        total, and a source that raises here is reported as no total, never
+        as a failed run."""
+        ...

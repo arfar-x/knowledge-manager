@@ -113,6 +113,12 @@ class JiraKnowledgeSource:
         response.raise_for_status()
         return self._to_document(response.json())
 
+    def estimate_total(self) -> int | None:
+        # A JQL total would cost one search before the run that repeats it;
+        # the last completed full run's seen count is the same denominator
+        # for free (FR-ADM-23's fallback).
+        return None
+
     def checkpoint(self) -> str | None:
         return datetime.now().strftime("%Y-%m-%d %H:%M")
 

@@ -45,7 +45,8 @@ def test_init_creates_the_reader_and_applies_the_schema(fresh):
                                             "002_source_visibility_roles.sql",
                                             "003_graph.sql",
                                             "004_run_log.sql",
-                                            "005_code_graph.sql"]
+                                            "005_code_graph.sql",
+                                            "006_run_progress.sql"]
     with connect_as(owner, "kb_reader", "reader-pw") as conn:
         assert conn.execute("SELECT count(*) FROM entry").fetchone()[0] == 0
 

@@ -337,3 +337,10 @@ def test_run_lines_round_trip_and_the_progress_total(runs):
     ]
     assert runs.last_full_seen("wiki", excluding_run=running) == 252
     assert runs.last_full_seen("somewhere-else", excluding_run=running) is None
+
+    # A run whose source stated a total up front keeps it for the bar (FR-ADM-23).
+    estimated = start(
+        runs, source="wiki", mechanism="full_scrape", at=T0 + timedelta(hours=2), docs_total=42
+    )
+    assert runs.get_run(estimated).docs_total == 42
+    assert runs.get_run(running).docs_total is None

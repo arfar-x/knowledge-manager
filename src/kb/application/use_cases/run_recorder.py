@@ -34,6 +34,7 @@ class RunRecorder:
         mode: str | None = None,
         dry_run: bool = False,
         forced: bool = False,
+        docs_total: int | None = None,
     ) -> int | None:
         if self._runs is None:
             return None
@@ -46,6 +47,7 @@ class RunRecorder:
                 mode=mode,
                 dry_run=dry_run,
                 forced=forced,
+                docs_total=docs_total,
             )
         except Exception:
             logger.exception("could not record the start of a run")

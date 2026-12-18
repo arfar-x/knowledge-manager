@@ -453,6 +453,32 @@ def test_a_run_says_what_started_it_and_what_it_was(wired):
     assert manual.mechanism == "full_scrape"
 
 
+def test_a_run_records_the_total_its_source_stated(wired):
+    # Covers: FR-SRC-09, FR-ADM-23
+    container, store, scheduler, _ = wired
+    container.source = FakeKnowledgeSource("confluence-eng", [document()], estimate=7)
+    scheduler.tick(NOON)
+    container.queue.enqueue(SyncRequest(source_id="confluence-eng", mode="full"), at=NOON)
+    scheduler.tick(NOON + timedelta(minutes=1))
+    assert store.runs[-1].docs_total == 7
+
+
+def test_an_estimate_that_fails_leaves_the_run_without_a_total(wired):
+    # Covers: FR-SRC-09
+    container, store, scheduler, _ = wired
+
+    def boom():
+        raise RuntimeError("api down")
+
+    container.source = FakeKnowledgeSource("confluence-eng", [document()])
+    container.source.estimate_total = boom
+    container.queue.enqueue(SyncRequest(source_id="confluence-eng", mode="full"), at=NOON)
+    scheduler.tick(NOON)
+    scheduler.tick(NOON + timedelta(minutes=1))
+    assert store.runs[-1].docs_total is None
+    assert store.runs[-1].status is not RunStatus.ERROR, "the bar is a convenience, not a dependency"
+
+
 def test_content_counts_and_the_checkpoint_are_recorded(wired):
     # Covers: FR-SCH-09
     container, store, scheduler, _ = wired
