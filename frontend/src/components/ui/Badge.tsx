@@ -31,6 +31,9 @@ const STATUS_TONE: Record<RunStatus, Tone> = {
   success: 'emerald',
   warning: 'amber',
   error: 'rose',
+  // Neither is a failure: the work was called off, or the process was gone.
+  cancelled: 'slate',
+  interrupted: 'slate',
 };
 
 export function StatusBadge({ status }: { status: RunStatus }) {

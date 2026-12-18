@@ -457,7 +457,7 @@ def _sources_command(args: argparse.Namespace, container: Any) -> dict[str, Any]
 
     from kb.application.ports.knowledge_source import SourceDocument
     from kb.application.use_cases.run_recorder import LineCollector, RunRecorder
-    from kb.domain.runs import Trigger
+    from kb.domain.runs import RunStatus, Trigger
 
     # FR-CLI-06: a run from here leaves the same record as a scheduled one --
     # the console's "what ran, and who started it" has no blind spot for the
@@ -513,10 +513,15 @@ def _sources_command(args: argparse.Namespace, container: Any) -> dict[str, Any]
         raise _Reportable("source_unavailable", str(exc).strip()) from exc
     except BaseException:
         # Ctrl-C, or SIGTERM from a container stopping: not an error to report,
-        # but the run must not stay `running` -- a run that never ends blocks
-        # every later sync of this source.
+        # and not a failure either -- the run must not stay `running`, and the
+        # verdict must not count it: a run that never ended blocks every later
+        # sync of this source, and an interrupted one is not a broken source.
         collect.flush()
-        recorder.end(run_id, error="interrupted: the command was stopped before it finished")
+        recorder.end(
+            run_id,
+            status=RunStatus.INTERRUPTED,
+            error="interrupted: the command was stopped before it finished",
+        )
         raise
     finally:
         print(file=sys.stderr)  # end the progress line before anything else prints

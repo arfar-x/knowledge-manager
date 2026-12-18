@@ -500,6 +500,7 @@ class FakeRunLog:
         rejected: Sequence[str] = (),
         checkpoint: str | None = None,
         error: str | None = None,
+        status: RunStatus | None = None,
     ) -> None:
         numbers = {
             name: int(counts.get(name, 0))
@@ -511,7 +512,7 @@ class FakeRunLog:
         self._replace(
             run_id,
             finished_at=finished_at,
-            status=final_status(error=error, rejected=rejected),
+            status=status if status is not None else final_status(error=error, rejected=rejected),
             rejected=tuple(rejected),
             checkpoint=checkpoint,
             error=error,
@@ -521,7 +522,7 @@ class FakeRunLog:
     def close_interrupted(self, *, at: datetime) -> int:
         stale = [run.id for run in self.runs if run.status is RunStatus.RUNNING]
         for run_id in stale:
-            self._replace(run_id, status=RunStatus.ERROR, finished_at=at, error=INTERRUPTED)
+            self._replace(run_id, status=RunStatus.INTERRUPTED, finished_at=at, error=INTERRUPTED)
         return len(stale)
 
     def append_lines(self, run_id: int, lines: Sequence[str]) -> None:
@@ -631,10 +632,14 @@ class FakeSyncQueue:
 
     def cancel(self, request_id: int, *, at: datetime) -> bool:
         request = next((r for r in self.requests if r.id == request_id), None)
-        if request is None or request.status is not RequestStatus.QUEUED:
+        if request is None or request.status not in (RequestStatus.QUEUED, RequestStatus.RUNNING):
             return False
         self._replace(request_id, status=RequestStatus.CANCELLED, finished_at=at)
         return True
+
+    def is_cancelled(self, request_id: int) -> bool:
+        request = next((r for r in self.requests if r.id == request_id), None)
+        return request is not None and request.status is RequestStatus.CANCELLED
 
     def list_requests(
         self, *, statuses: Sequence[RequestStatus] | None = None, limit: int = 50

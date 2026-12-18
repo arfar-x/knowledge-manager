@@ -369,6 +369,22 @@ def test_a_retry_that_succeeds_resolves_the_failed_run_verdict(client, world):
     assert data["runs_24h"]["failed"] == 1  # the history still counts it
 
 
+def test_an_interrupted_latest_run_does_not_degrade(client, world):
+    # Covers: FR-ADM-25
+    # The process died mid-run; the next start closed it. Nothing is wrong
+    # with the source, so the verdict must not treat it as a failure.
+    world.runs.start_run(
+        source_id="confluence-eng", mechanism="incremental",
+        started_at=NOW - timedelta(minutes=30),
+    )
+    world.runs.close_interrupted(at=NOW)
+
+    data = client.get("/api/overview").json()
+
+    assert data["health"] == "healthy"
+    assert data["runs_24h"]["failed"] == 0
+
+
 def test_a_silent_scheduler_is_an_error(client, world):
     # Covers: FR-ADM-05
     world.heartbeats.beats.clear()
@@ -533,7 +549,7 @@ def test_pressing_the_button_twice_queues_it_once(client, world):
     assert len(world.queue.requests) == 2, "a different request is a different request"
 
 
-def test_a_waiting_request_can_be_cancelled_but_not_one_that_started(client, world):
+def test_a_request_can_be_cancelled_until_it_finishes(client, world):
     # Covers: FR-ADM-08
     waiting = client.post("/api/sync", headers=CSRF, json={"source_id": "confluence-eng"}).json()["request_id"]
     assert client.delete(f"/api/sync/requests/{waiting}", headers=CSRF).status_code == 200
@@ -541,7 +557,15 @@ def test_a_waiting_request_can_be_cancelled_but_not_one_that_started(client, wor
 
     started = world.queue.enqueue(SyncRequest(source_id="confluence-eng", mode="full"), at=NOW)
     world.queue.claim_next(at=NOW)
-    assert client.delete(f"/api/sync/requests/{started}", headers=CSRF).status_code == 409
+    # A running request is cancellable too: the scheduler stops the run and
+    # records it cancelled, not failed.
+    assert client.delete(f"/api/sync/requests/{started}", headers=CSRF).status_code == 200
+    assert world.queue.requests[-1].status is RequestStatus.CANCELLED
+
+    done = world.queue.enqueue(SyncRequest(source_id="confluence-eng"), at=NOW)
+    world.queue.claim_next(at=NOW)
+    world.queue.finish_request(done, at=NOW, status=RequestStatus.DONE)
+    assert client.delete(f"/api/sync/requests/{done}", headers=CSRF).status_code == 409
     assert client.delete("/api/sync/requests/abc", headers=CSRF).status_code == 404
 
 

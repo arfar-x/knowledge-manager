@@ -12,7 +12,7 @@ import { downloadJson, formatDateTime, formatDuration } from '../../lib/format';
 import { useResource } from '../../lib/useResource';
 import { RunDetailModal } from './RunDetailModal';
 
-const STATUSES = ['all', 'running', 'success', 'warning', 'error'] as const;
+const STATUSES = ['all', 'running', 'success', 'warning', 'error', 'cancelled', 'interrupted'] as const;
 export type RunStatusFilter = Exclude<(typeof STATUSES)[number], 'all'>;
 const MECHANISMS = [
   ['', 'Any kind'],

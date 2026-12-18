@@ -44,15 +44,13 @@ export function QueuePanel() {
               <span className="text-slate-200">{describeRequest(request)}</span>
               <span className="flex shrink-0 items-center gap-2">
                 {request.status === 'queued' ? (
-                  <>
-                    <Badge tone="slate">#{request.position} in line</Badge>
-                    <button type="button" onClick={() => cancel(request.id)} className="text-slate-500 hover:text-rose-400" aria-label={`Cancel request ${request.id}`}>
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </>
+                  <Badge tone="slate">#{request.position} in line</Badge>
                 ) : (
                   <Badge tone="blue">running</Badge>
                 )}
+                <button type="button" onClick={() => cancel(request.id)} className="text-slate-500 hover:text-rose-400" aria-label={`Cancel request ${request.id}`} title="Stop this request">
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </span>
             </li>
           ))}

@@ -832,7 +832,7 @@ def build_app(
         except ValueError:
             return _error(404, "not_found", "no such request")
         if not request_sync.cancel(request_id):
-            return _error(409, "already_started", "that request has already started or does not exist")
+            return _error(409, "already_finished", "that request has already finished or does not exist")
         return _json({"cancelled": request_id})
 
     async def purge_content(request: Request) -> Response:

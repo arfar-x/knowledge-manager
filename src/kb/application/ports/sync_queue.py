@@ -72,7 +72,14 @@ class SyncQueue(Protocol):
     ) -> None: ...
 
     def cancel(self, request_id: int, *, at: datetime) -> bool:
-        """Cancel a request that has not started. False when it already has."""
+        """Cancel a request that has not started, or one that is running: the
+        scheduler polls this while a long run works and stops at its next
+        checkpoint. False when it has already finished."""
+        ...
+
+    def is_cancelled(self, request_id: int) -> bool:
+        """Whether this request was cancelled -- the scheduler's polling half of
+        `cancel`, so a cancellation reaches a run in progress."""
         ...
 
     def list_requests(

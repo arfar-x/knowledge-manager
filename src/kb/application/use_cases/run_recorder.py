@@ -13,7 +13,7 @@ from typing import Mapping, Sequence
 
 from kb.application.ports.clock import Clock
 from kb.application.ports.run_log import RunLog
-from kb.domain.runs import Trigger
+from kb.domain.runs import RunStatus, Trigger
 
 logger = logging.getLogger("kb.runs")
 
@@ -59,6 +59,7 @@ class RunRecorder:
         rejected: Sequence[str] = (),
         checkpoint: str | None = None,
         error: str | None = None,
+        status: RunStatus | None = None,
     ) -> None:
         if self._runs is None or run_id is None:
             return
@@ -70,6 +71,7 @@ class RunRecorder:
                 rejected=rejected,
                 checkpoint=checkpoint,
                 error=error,
+                status=status,
             )
         except Exception:
             logger.exception("could not record the end of run %s", run_id)

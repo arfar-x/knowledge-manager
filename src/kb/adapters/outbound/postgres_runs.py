@@ -71,8 +71,9 @@ class PostgresRunLog(_Base):
         rejected: Sequence[str] = (),
         checkpoint: str | None = None,
         error: str | None = None,
+        status: RunStatus | None = None,
     ) -> None:
-        status = final_status(error=error, rejected=rejected)
+        status = status if status is not None else final_status(error=error, rejected=rejected)
         with self._connection.transaction(), self._connection.cursor() as cursor:
             cursor.execute(
                 f"""
@@ -130,8 +131,10 @@ class PostgresRunLog(_Base):
 
     def close_interrupted(self, *, at: datetime) -> int:
         with self._connection.transaction(), self._connection.cursor() as cursor:
+            # Not 'error': the process was simply gone. A run closed this way
+            # is not a failure of the source or the catalog (FR-SCH-08).
             cursor.execute(
-                "UPDATE sync_run SET status = 'error', finished_at = %s, error = %s"
+                "UPDATE sync_run SET status = 'interrupted', finished_at = %s, error = %s"
                 " WHERE status = 'running'",
                 (at, INTERRUPTED),
             )
@@ -288,12 +291,23 @@ class PostgresSyncQueue(_Base):
 
     def cancel(self, request_id: int, *, at: datetime) -> bool:
         with self._connection.transaction(), self._connection.cursor() as cursor:
+            # A running request is cancelled too: the scheduler polls
+            # `is_cancelled` while its run works and stops at the next
+            # document (FR-SCH-11).
             cursor.execute(
                 "UPDATE sync_request SET status = 'cancelled', finished_at = %s"
-                " WHERE id = %s AND status = 'queued'",
+                " WHERE id = %s AND status IN ('queued', 'running')",
                 (at, request_id),
             )
             return cursor.rowcount == 1
+
+    def is_cancelled(self, request_id: int) -> bool:
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT 1 FROM sync_request WHERE id = %s AND status = 'cancelled'",
+                (request_id,),
+            )
+            return cursor.fetchone() is not None
 
     def list_requests(
         self, *, statuses: Sequence[RequestStatus] | None = None, limit: int = 50

@@ -639,7 +639,7 @@ def scenario_restart() -> None:
     PROCS["scheduler"] = Proc("scheduler", [PY, str(HERE / "scheduler_fast.py")], scheduler_env()).start()
     wait_for(lambda: not q("SELECT 1 FROM sync_run WHERE status = 'running'"), "the dead run to be closed", 30)
     run = q("SELECT status, error FROM sync_run WHERE source_id = 'eng-wiki' ORDER BY id DESC LIMIT 1")[0]
-    check(run["status"] == "error" and "interrupted" in (run["error"] or "").lower(), f"it is closed as interrupted ({run['error']!r})")
+    check(run["status"] == "interrupted", f"it is closed as interrupted, not failed ({run['status']}, {run['error']!r})")
     req = next(r for r in admin("GET", "/api/sync/requests").json()["requests"] if r["id"] == request_id)
     check(req["status"] == "failed", "and its request is failed, not left running")
     time.sleep(6)
@@ -675,6 +675,41 @@ def scenario_graph_shape() -> None:
     hub = q("SELECT count(*) AS n FROM graph_edge WHERE object_entry_id = 'eng-wiki:101'")[0]["n"]
     check(hub == 8, f"the hub carries the reported eight relations ({hub})")
     ui("graph_layout")
+
+
+def scenario_cancel_running() -> None:
+    step("11c. The operator cancels a sync that is already running")
+    # Every wiki call sleeps, so the run is in progress for the better part of
+    # a minute and the cancellation lands while it works, not before it starts.
+    failed_before = admin("GET", "/api/overview").json()["runs_24h"]["failed"]
+    wiki(delay=5)
+    reply = admin("POST", "/api/sync", json={"source_id": "eng-wiki", "mode": "full", "dry_run": False, "force": False})
+    check(reply.status_code == 202, "the sync request is accepted")
+    request_id = reply.json()["request_id"]
+    wait_for(
+        lambda: q("SELECT status FROM sync_request WHERE id = %s", request_id)[0]["status"] == "running",
+        "the request to start",
+        30,
+    )
+    check(admin("DELETE", f"/api/sync/requests/{request_id}").ok, "a running request can be cancelled")
+    # The request says cancelled at once; what takes noticing is the run: the
+    # scheduler asks at each document and stops there.
+    wait_for(
+        lambda: q("SELECT status FROM sync_run WHERE source_id = 'eng-wiki' ORDER BY id DESC LIMIT 1")[0]["status"] == "cancelled",
+        "the scheduler to stop the run",
+        60,
+    )
+    wiki(delay=0)
+    # It still answers the request, with the run it produced (FR-SCH-11).
+    wait_for(
+        lambda: q("SELECT run_ids FROM sync_request WHERE id = %s", request_id)[0]["run_ids"],
+        "the scheduler to answer the request",
+        30,
+    )
+    check(
+        admin("GET", "/api/overview").json()["runs_24h"]["failed"] == failed_before,
+        "the console's failed count did not grow",
+    )
 
 
 def scenario_database_restart() -> None:
@@ -729,6 +764,7 @@ SCENARIOS = [
     scenario_delete_source,
     scenario_restart,
     scenario_graph_shape,
+    scenario_cancel_running,
     scenario_database_restart,
     scenario_secrets_and_lockout,
 ]

@@ -77,10 +77,10 @@ sources' runs proceed.
 
 ### User Story 3 - Restarts lose nothing and duplicate nothing (Priority: P1)
 
-The scheduler restarts. It closes any run still marked `running` as an error
-saying it was interrupted, and seeds each cadence's last-run time from the
-recorded runs — so a restart does not make every source due at once, nor make
-a nightly job wait another day.
+The scheduler restarts. It closes any run still marked `running` as
+`interrupted` — not a failure, the process was simply gone — and seeds each
+cadence's last-run time from the recorded runs, so a restart does not make
+every source due at once, nor make a nightly job wait another day.
 
 **Why this priority**: Restarts are routine (deploys, crashes); both failure
 modes here are silent catalog staleness.
@@ -91,8 +91,7 @@ assert the seeded state and the closed interrupted run.
 **Acceptance Scenarios**:
 
 1. **Given** a run still `running` when the scheduler starts, **when**
-   startup completes, **then** it is closed as an error saying it was
-   interrupted (FR-SCH-08).
+   startup completes, **then** it is closed as `interrupted` (FR-SCH-08).
 2. **Given** recorded runs, **when** the scheduler starts, **then** each
    cadence's last-run time is seeded from them (FR-SCH-10).
 
@@ -104,9 +103,11 @@ The console cannot write the catalog (constitution V), so what it does is
 queue: a sync, a purge of a source's stored text, or the retirement of a
 source's entries. The scheduler executes one queued request at a time, never
 alongside another run of the same source, records the run each produced, and
-closes the request `done` or `failed` with the run ids. Until a request
-starts it is cancellable. The scheduler also brings manual records and the
-catalog into step by itself when a publish request was lost.
+closes the request `done`, `failed` or `cancelled` with the run ids. A
+request is cancellable until it starts and while it runs: a cancellation of
+a running request stops its work and is recorded as a cancelled run, not a
+failed one. The scheduler also brings manual records and the catalog into
+step by itself when a publish request was lost.
 
 **Why this priority**: This is the only write path from the console, and the
 rule that keeps it safe (constitution V).
@@ -123,7 +124,10 @@ records its run.
    source, and records the run it produced (FR-SCH-11).
 2. **Given** a queued request that has not started, **when** it is
    cancelled, **then** it does not execute (FR-SCH-11).
-3. **Given** a manual record published while the scheduler was down, **when**
+3. **Given** a request whose run is in progress, **when** it is cancelled,
+   **then** the run stops and is recorded `cancelled`, the targets not yet
+   started are skipped, and the request ends `cancelled` (FR-SCH-11).
+4. **Given** a manual record published while the scheduler was down, **when**
    the scheduler runs, **then** it brings the records and the catalog into
    step by itself (FR-SRC-07, capability 002).
 
@@ -191,10 +195,10 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered.
 | FR-SCH-05 | A run MUST NOT start while another run for the same source is still going, however slow that one is. | done |
 | FR-SCH-06 | A scheduled time of day MUST be interpreted in the deployment's own timezone (`TIMEZONE`, an IANA name, default UTC), and an unknown zone MUST fail at startup naming the value. Every timestamp MUST be timezone-aware, so everything that compares instants stays correct regardless. | done |
 | FR-SCH-07 | When a summarizer is configured, a scheduled run that would summarize (an incremental or full sync, or a lazy refresh) MUST first confirm the summarizer passes the same check `sync` requires (FR-CFG-09), and MUST NOT run, recording the failure as that run's error, when it does not. The verdict MAY be reused for a short while so several jobs due together cost one probe. | done |
-| FR-SCH-08 | A run MUST be recorded when it starts, with status `running`, and updated when it ends with its final status (`success`, `warning` when documents were rejected, or `error`). A run still `running` when the scheduler starts MUST be closed as an error saying it was interrupted. | done |
+| FR-SCH-08 | A run MUST be recorded when it starts, with status `running`, and updated when it ends with its final status (`success`, `warning` when documents were rejected, `error`, `cancelled` when the request that asked for it was cancelled, or `interrupted` when the process died). A run still `running` when the scheduler starts MUST be closed as `interrupted`. Neither `cancelled` nor `interrupted` is a failure. | done |
 | FR-SCH-09 | A run record MUST say what started it (`scheduled`, `manual`, `webhook` or `cli`), its mode, whether it was a dry run or forced, which documents were rejected and why, how many texts were stored and purged, and the checkpoint it ended on. | done |
 | FR-SCH-10 | At startup the scheduler MUST seed each cadence's last-run time from the recorded runs, so a restart does not make every source due at once, nor make a nightly job wait another day. | done |
-| FR-SCH-11 | A sync, a purge of stored text, or the retirement of a source's entries, requested from outside the scheduler MUST be queued and executed by the scheduler, one job at a time and never alongside another run of the same source (FR-SCH-05). A request MUST be cancellable until it starts, and MUST record the run it produced. | done |
+| FR-SCH-11 | A sync, a purge of stored text, or the retirement of a source's entries, requested from outside the scheduler MUST be queued and executed by the scheduler, one job at a time and never alongside another run of the same source (FR-SCH-05). A request MUST be cancellable until it starts and while it runs: cancelling a running request stops its work at the next document, records the runs it produced as `cancelled` rather than failed, skips the targets not yet started, and ends the request `cancelled`. A request MUST record the run it produced. | done |
 | FR-SCH-12 | The scheduler MUST publish a heartbeat on every tick: when it last ran, whether syncing is approved and where that came from, the summarizer's verdict, and for each credential variable the source configuration names, whether it is set -- names and yes/no only, never a value. | done |
 | FR-SCH-13 | When each source's mechanisms are next due MUST be computable as a pure function of the same inputs as FR-SCH-02, and MUST agree with it: a job `next_due` reports for "now" is a job `due` returns. | done |
 

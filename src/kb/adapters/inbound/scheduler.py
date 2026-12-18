@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import signal
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -39,7 +40,7 @@ from kb.application.use_cases.sync_source import Mode
 from kb.config import process_environment
 from kb.domain.content import ContentPolicy
 from kb.domain.graph import Vocabulary
-from kb.domain.runs import Trigger
+from kb.domain.runs import RunStatus, Trigger
 from kb.domain.visibility import SourceAccess
 from kb.sources_config import FORM_SOURCE_ID, ConfigError, SourcesConfig, load
 
@@ -55,6 +56,16 @@ TICK_SECONDS = 10.0
 #: but short enough that a recovered endpoint is noticed by the next cadence.
 SUMMARIZER_VERDICT_TTL = timedelta(seconds=60)
 
+#: How often a run in progress asks whether its request was cancelled. A query
+#: per document would be a thousand round trips in the middle of a sync; five
+#: seconds is the longest an operator waits for a cancellation to take hold.
+CANCEL_POLL_SECONDS = 5.0
+
+
+class RunCancelled(Exception):
+    """Raised inside a run when the request that asked for it was cancelled:
+    the run stops where it stands, recorded as cancelled (FR-SCH-11)."""
+
 
 @dataclass
 class _Result:
@@ -69,6 +80,7 @@ class _Result:
 class _Outcome:
     run_id: int | None
     error: str | None
+    cancelled: bool = False
 
 
 #: Left on a request that was running when the scheduler died.
@@ -312,8 +324,10 @@ class Scheduler:
         mode: str | None = None,
         dry_run: bool = False,
         forced: bool = False,
+        cancelled: Callable[[], bool] | None = None,
     ) -> _Outcome:
-        """One run, recorded at both ends. A failure becomes the run's error."""
+        """One run, recorded at both ends. A failure becomes the run's error;
+        a cancellation becomes the run's status, not its error."""
         label = source_id or "*"
         self._working_on = f"{mechanism} {label}"
         run_id = self._recorder.begin(
@@ -324,12 +338,16 @@ class Scheduler:
             dry_run=dry_run,
             forced=forced,
         )
-        result, error = _Result(), None
+        result, error, was_cancelled = _Result(), None, False
         try:
             result = self._execute(
                 mechanism, source_id, config, mode=mode, dry_run=dry_run, forced=forced,
                 manual=triggered_by is not Trigger.SCHEDULED, run_id=run_id,
+                cancelled=cancelled,
             )
+        except RunCancelled:
+            was_cancelled = True
+            logger.info("%s for %s was cancelled", mechanism, label)
         except Exception as exc:
             error = str(exc) or type(exc).__name__
             logger.exception("%s for %s failed", mechanism, label)
@@ -341,8 +359,9 @@ class Scheduler:
             rejected=result.rejected,
             checkpoint=result.checkpoint,
             error=error,
+            status=RunStatus.CANCELLED if was_cancelled else None,
         )
-        return _Outcome(run_id, error)
+        return _Outcome(run_id, error, cancelled=was_cancelled)
 
     def _require_usable_summarizer(self) -> None:
         """FR-SCH-07: the check `sync` applies (FR-CFG-09), before a run that
@@ -377,6 +396,7 @@ class Scheduler:
         forced: bool,
         manual: bool,
         run_id: int | None = None,
+        cancelled: Callable[[], bool] | None = None,
     ) -> _Result:
         if mechanism == "purge":
             purged = self._container.store.purge_content(source_id or "")
@@ -431,6 +451,25 @@ class Scheduler:
             run_id,
             f"start: {mechanism} of {source.source_id}" + (f" ({flags})" if flags else ""),
         )
+
+        last_checked = [-float("inf")]  # the first document always asks
+
+        def progress(index: int, document) -> None:
+            collect(f"#{index} -- {document.title or document.external_id}")
+            # The cancellation checkpoint: the only moment a running sync can
+            # be interrupted, throttled so a fast source does not turn into a
+            # thousand queries (FR-SCH-11).
+            if cancelled is None:
+                return
+            now = time.monotonic()
+            if now - last_checked[0] < CANCEL_POLL_SECONDS:
+                return
+            last_checked[0] = now
+            if cancelled():
+                collect(f"cancelled: the request was cancelled after #{index}")
+                collect.flush()
+                raise RunCancelled(index)
+
         try:
             report = self._container.sync.execute(
                 source,
@@ -438,12 +477,12 @@ class Scheduler:
                 dry_run=dry_run,
                 force=forced,
                 checkpoint=checkpoint,
-                on_progress=lambda index, document: collect(
-                    f"#{index} -- {document.title or document.external_id}"
-                ),
+                on_progress=progress,
                 content=config.content_policy_for(source_config),
                 vocabulary=config.vocabulary_for(source_config),
             )
+        except RunCancelled:
+            raise  # the run's own log already says why it stopped
         except Exception as exc:
             collect(f"failed: {str(exc).strip() or type(exc).__name__}")
             collect.flush()
@@ -598,8 +637,13 @@ class Scheduler:
     def _serve(self, request: SyncRequest, config: SourcesConfig | None, config_error: str | None) -> None:
         run_ids: list[int] = []
         errors: list[str] = []
+        cancelled = False
+        is_cancelled = lambda: self._queue.is_cancelled(request.id)
         try:
             for target in self._targets(request, config):
+                if is_cancelled():
+                    cancelled = True
+                    break
                 if self._elsewhere_running(target):
                     errors.append(f"{target}: a run is already in progress")
                     continue
@@ -620,21 +664,34 @@ class Scheduler:
                         mode=Mode.FULL.value if full else Mode.INCREMENTAL.value,
                         dry_run=request.dry_run,
                         forced=request.forced,
+                        cancelled=is_cancelled,
                     )
                 if outcome.run_id is not None:
                     run_ids.append(outcome.run_id)
+                if outcome.cancelled:
+                    cancelled = True
+                    break
                 if outcome.error:
                     errors.append(f"{target}: {outcome.error}")
         except Exception as exc:
             errors.append(str(exc) or type(exc).__name__)
             logger.exception("request %s failed", request.id)
-        if config is None and not run_ids and not errors:
+        if not cancelled and config is None and not run_ids and not errors:
             errors.append(f"the source configuration cannot be read: {config_error}")
+        if not cancelled:
+            # A cancellation that landed while the last run was ending still
+            # counts: the request must not be answered done after the operator
+            # asked for it to stop (FR-SCH-11).
+            cancelled = is_cancelled()
         try:
             self._queue.finish_request(
                 request.id,
                 at=self._now(),
-                status=RequestStatus.FAILED if errors else RequestStatus.DONE,
+                status=(
+                    RequestStatus.CANCELLED if cancelled
+                    else RequestStatus.FAILED if errors
+                    else RequestStatus.DONE
+                ),
                 run_ids=run_ids,
                 error="; ".join(errors) or None,
             )

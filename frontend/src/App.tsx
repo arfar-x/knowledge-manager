@@ -21,7 +21,7 @@ import { useRoute } from './lib/route';
 type Auth = 'checking' | 'out' | 'in';
 
 /** The status filter a `#/reports/<status>` deep link can open with. */
-const RUN_STATUSES: readonly RunStatusFilter[] = ['running', 'success', 'warning', 'error'];
+const RUN_STATUSES: readonly RunStatusFilter[] = ['running', 'success', 'warning', 'error', 'cancelled', 'interrupted'];
 
 export default function App() {
   const [auth, setAuth] = useState<Auth>('checking');

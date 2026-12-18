@@ -414,7 +414,7 @@ def test_a_run_the_last_scheduler_never_finished_is_closed_when_this_one_starts(
     scheduler.tick(NOON)
 
     stale = container.runs.runs[0]
-    assert stale.status is RunStatus.ERROR and stale.error == INTERRUPTED
+    assert stale.status is RunStatus.INTERRUPTED and stale.error == INTERRUPTED
     assert container.queue.requests[0].status is RequestStatus.FAILED
 
 
@@ -597,11 +597,67 @@ def test_a_cancelled_request_is_never_served(wired):
     assert all(run.triggered_by is not Trigger.MANUAL for run in container.runs.runs)
 
 
-def test_a_request_that_has_started_cannot_be_cancelled(wired):
+class CancelMidway(FakeSyncQueue):
+    """A queue whose request reads as cancelled only after `before` polls:
+    the first poll is the scheduler's check before the first target, so the
+    request runs, then its cancellation takes hold partway through."""
+
+    def __init__(self, before: int = 1) -> None:
+        super().__init__()
+        self.polls = 0
+        self.before = before
+
+    def is_cancelled(self, request_id: int) -> bool:
+        self.polls += 1
+        return self.polls > self.before
+
+
+def test_cancelling_a_running_request_stops_its_run_and_is_not_a_failure(wired, monkeypatch):
     # Covers: FR-SCH-11
-    container, _, scheduler, _ = wired
-    request = serve(container, scheduler, source_id="confluence-eng", mode="full")
-    assert container.queue.cancel(request.id, at=NOON) is False
+    # The poll throttle is for real runs (a query per document would be a
+    # thousand round trips); set to zero here so ten fast documents still ask.
+    monkeypatch.setattr("kb.adapters.inbound.scheduler.CANCEL_POLL_SECONDS", 0.0)
+    container, store, scheduler, _ = wired
+    container.source = FakeKnowledgeSource(
+        "confluence-eng", [document(f"{i}") for i in range(10)]
+    )
+    queue = CancelMidway(before=2)
+    scheduler._queue = queue
+    scheduler._started = True  # only the request runs; the cadence is not due
+    scheduler._state = scheduler._state.model_copy(
+        update={"last_run": {"incremental:confluence-eng": NOON}, "since": NOON}
+    )
+    queue.enqueue(SyncRequest(source_id="confluence-eng", mode="incremental"), at=NOON)
+
+    scheduler.tick(NOON)
+
+    request = queue.requests[-1]
+    assert request.status is RequestStatus.CANCELLED
+    run = container.runs.get_run(request.run_ids[0])
+    assert run.status is RunStatus.CANCELLED and run.error is None
+    assert len(store.entries) == 1, "it stopped partway, not at the end"
+    assert any(line.startswith("cancelled:") for line in container.runs.run_lines(run.id))
+
+
+def test_cancelling_a_multi_target_request_skips_what_has_not_started(wired):
+    # Covers: FR-SCH-11
+    container, _, scheduler, path = wired
+    path.write_text(CONFIG + """  - id: confluence-ops
+    kind: confluence
+    enabled: true
+    spaces: [OPS]
+""", encoding="utf-8")
+    queue = CancelMidway(before=2)
+    scheduler._queue = queue
+    scheduler._started = True
+    queue.enqueue(SyncRequest(source_id="*", mode="incremental"), at=NOON)
+
+    scheduler._serve_requests(scheduler_config(path), None)
+
+    request = queue.requests[0]
+    assert request.status is RequestStatus.CANCELLED
+    assert len(request.run_ids) == 1, "the first target ran; the second was skipped"
+    assert container.runs.get_run(request.run_ids[0]).status is RunStatus.SUCCESS
 
 
 def test_stored_text_can_be_purged_on_request(wired):

@@ -96,8 +96,11 @@ class RunLog(Protocol):
         rejected: Sequence[str] = (),
         checkpoint: str | None = None,
         error: str | None = None,
+        status: RunStatus | None = None,
     ) -> None:
-        """Record how it ended. The status is derived (`domain.runs.final_status`)."""
+        """Record how it ended. The status is derived (`domain.runs.final_status`)
+        unless the caller names it: a cancelled or interrupted run did not end
+        through success, warning or error."""
         ...
 
     def close_interrupted(self, *, at: datetime) -> int:

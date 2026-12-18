@@ -18,6 +18,12 @@ class RunStatus(str, Enum):
     #: not end a run over a 900-page space -- but not "nothing to see" either.
     WARNING = "warning"
     ERROR = "error"
+    #: Stopped because the operator cancelled the request that asked for it.
+    #: Not a failure: the work was called off, not broken.
+    CANCELLED = "cancelled"
+    #: The process died mid-run and the next start closed it. Not a failure
+    #: either: nothing was wrong with the source or the catalog.
+    INTERRUPTED = "interrupted"
 
 
 class Trigger(str, Enum):

@@ -10,12 +10,17 @@ describe('StatusBadge', () => {
         <StatusBadge status="success" />
         <StatusBadge status="warning" />
         <StatusBadge status="error" />
+        <StatusBadge status="cancelled" />
+        <StatusBadge status="interrupted" />
       </>,
     );
     expect(screen.getByText('running')).toHaveClass('text-blue-300');
     expect(screen.getByText('success')).toHaveClass('text-emerald-300');
     expect(screen.getByText('warning')).toHaveClass('text-amber-300');
     expect(screen.getByText('error')).toHaveClass('text-rose-300');
+    // Not failures: neutral, like the trigger badges.
+    expect(screen.getByText('cancelled')).toHaveClass('text-slate-300');
+    expect(screen.getByText('interrupted')).toHaveClass('text-slate-300');
   });
 });
 
@@ -52,6 +57,8 @@ describe('runTone', () => {
     expect(runTone('warning')).toBe('warn');
     expect(runTone('error')).toBe('bad');
     expect(runTone('running')).toBe('busy');
+    expect(runTone('cancelled')).toBe('idle');
+    expect(runTone('interrupted')).toBe('idle');
     expect(runTone(undefined)).toBe('idle');
   });
 });

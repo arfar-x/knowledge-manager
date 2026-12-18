@@ -75,8 +75,9 @@ that may drop and recreate a database. The run then removes nothing.
 10. Deleting a source retires its entries and their kept text
 11. The scheduler is killed mid-run: the run and its request are closed, and a restart does not make every cadence due
 12. The graph view at the reported eight neighbours: a hub with long-titled neighbours draws every label clear of the others, measured in the browser's real font boxes
-13. No credential in any API response or log, and none in the console's environment
-14. Guessing the token is locked out; a script holding it is not
+13. An operator cancels a sync that is already running: the run stops and is recorded cancelled, not failed
+14. No credential in any API response or log, and none in the console's environment
+15. Guessing the token is locked out; a script holding it is not
 
 Pass scenario names (a substring is enough) to run some of them, e.g.
 `python e2e/run.py add_source`; later scenarios depend on earlier ones, so

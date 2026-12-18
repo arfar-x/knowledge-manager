@@ -2,7 +2,7 @@
 // hand next to the backend's views.py: a field added there is added here.
 
 export type Health = 'healthy' | 'syncing' | 'degraded' | 'error';
-export type RunStatus = 'running' | 'success' | 'warning' | 'error';
+export type RunStatus = 'running' | 'success' | 'warning' | 'error' | 'cancelled' | 'interrupted';
 export type Trigger = 'scheduled' | 'manual' | 'webhook' | 'cli';
 export type RequestStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 export type SyncMode = 'incremental' | 'full';

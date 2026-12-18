@@ -71,8 +71,22 @@ def test_runs_left_running_are_closed_as_interrupted(runs):
     run_id = start(runs)
     assert runs.close_interrupted(at=T0 + timedelta(minutes=5)) == 1
     closed = runs.get_run(run_id)
-    assert (closed.status, closed.error) == (RunStatus.ERROR, INTERRUPTED)
+    assert (closed.status, closed.error) == (RunStatus.INTERRUPTED, INTERRUPTED)
     assert runs.close_interrupted(at=T0) == 0
+
+
+# Covers: FR-SCH-08
+def test_cancelled_and_interrupted_runs_are_not_counted_as_failed(runs):
+    errored = start(runs, at=T0)
+    runs.finish_run(errored, finished_at=T0, counts={}, error="x")
+    cancelled = start(runs, at=T0 + timedelta(minutes=1))
+    runs.finish_run(cancelled, finished_at=T0, counts={}, status=RunStatus.CANCELLED)
+    start(runs, at=T0 + timedelta(minutes=2))
+    runs.close_interrupted(at=T0 + timedelta(minutes=3))
+
+    stats = runs.run_stats(since=T0 - timedelta(days=1))
+
+    assert (stats.runs, stats.succeeded, stats.failed) == (3, 0, 1)
 
 
 # Covers: FR-SCH-09
@@ -153,12 +167,17 @@ def test_requests_are_served_oldest_first_exactly_once(queue):
 
 
 # Covers: FR-SCH-11
-def test_a_request_can_be_cancelled_only_until_it_starts(queue):
+def test_a_request_can_be_cancelled_until_it_finishes(queue):
     waiting = queue.enqueue(SyncRequest(source_id="a", mode="full"), at=T0)
     started = queue.enqueue(SyncRequest(source_id="b", mode="full"), at=T0 + timedelta(seconds=1))
     assert queue.cancel(waiting, at=T0) is True
+    assert queue.is_cancelled(waiting) is True
     assert queue.claim_next(at=T0).id == started
-    assert queue.cancel(started, at=T0) is False
+    # A running request is cancellable too: the scheduler polls `is_cancelled`
+    # while its run works and stops at the next document (FR-SCH-11).
+    assert queue.cancel(started, at=T0) is True
+    assert queue.is_cancelled(started) is True
+    assert queue.cancel(started, at=T0) is False, "already cancelled; there is nothing to do"
     assert queue.claim_next(at=T0) is None
 
 
