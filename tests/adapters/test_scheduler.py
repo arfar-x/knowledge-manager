@@ -639,6 +639,51 @@ def test_cancelling_a_running_request_stops_its_run_and_is_not_a_failure(wired, 
     assert any(line.startswith("cancelled:") for line in container.runs.run_lines(run.id))
 
 
+def test_a_cancelled_run_stores_no_checkpoint_and_the_next_run_finishes_the_work(wired, monkeypatch):
+    # Covers: FR-SCH-14
+    # A cancellation leaves the catalog partway and the cursor where it was:
+    # the next scheduled run lists the same documents and finishes the job.
+    monkeypatch.setattr("kb.adapters.inbound.scheduler.CANCEL_POLL_SECONDS", 0.0)
+    container, store, scheduler, _ = wired
+    container.source = FakeKnowledgeSource(
+        "confluence-eng", [document(f"{i}") for i in range(10)], checkpoint="cp-1"
+    )
+    queue = CancelMidway(before=2)
+    scheduler._queue = queue
+    scheduler._started = True
+    scheduler._state = scheduler._state.model_copy(
+        update={"last_run": {"incremental:confluence-eng": NOON}, "since": NOON}
+    )
+    queue.enqueue(SyncRequest(source_id="confluence-eng", mode="incremental"), at=NOON)
+    scheduler.tick(NOON)
+
+    assert len(store.entries) == 1, "it stopped partway"
+    assert store.get_checkpoint("confluence-eng") is None, "a cancelled run stores no checkpoint"
+
+    # The cadence runs the source again, and the run picks the work up from
+    # the beginning: nothing about the cancellation stopped it for good.
+    scheduler.tick(NOON + timedelta(minutes=15))
+
+    assert len(store.entries) == 10
+    assert store.get_checkpoint("confluence-eng") == "cp-1"
+
+
+def test_an_interrupted_run_does_not_stop_the_cadence(wired):
+    # Covers: FR-SCH-14
+    # A scheduled run the last process never finished is closed at startup and
+    # counts as the attempt it was: the source runs again on its cadence.
+    container, store, scheduler, _ = wired
+    container.runs.start_run(source_id="confluence-eng", mechanism="incremental", started_at=NOON)
+
+    scheduler.tick(NOON)
+    assert container.runs.runs[0].status is RunStatus.INTERRUPTED
+    assert len(store.runs) == 1, "the cadence is not due again within the interval"
+
+    scheduler.tick(NOON + timedelta(minutes=15))
+
+    assert len(store.runs) == 2 and store.runs[-1].status is RunStatus.SUCCESS
+
+
 def test_cancelling_a_multi_target_request_skips_what_has_not_started(wired):
     # Covers: FR-SCH-11
     container, _, scheduler, path = wired

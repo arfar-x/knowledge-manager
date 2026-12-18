@@ -115,6 +115,20 @@ def test_only_scheduled_finished_real_runs_set_the_cadence(runs):
     assert runs.last_scheduled() == {"incremental:jira": T0 + timedelta(minutes=15)}
 
 
+# Covers: FR-SCH-10, FR-SCH-14
+def test_a_cancelled_or_interrupted_run_counts_as_the_attempt_and_blocks_nothing(runs):
+    cancelled = start(runs, at=T0)
+    runs.finish_run(cancelled, finished_at=T0, counts={}, status=RunStatus.CANCELLED)
+    interrupted = start(runs, source="confluence", at=T0)
+    runs.close_interrupted(at=T0 + timedelta(minutes=1))
+
+    assert runs.running_sources() == set(), "neither holds its source's door"
+    assert runs.last_scheduled() == {
+        "incremental:jira": T0,
+        "incremental:confluence": T0,
+    }, "both count as the attempt, so the cadence runs again on schedule"
+
+
 def test_runs_are_listed_newest_first_filtered_and_paged(runs):
     ids = []
     for index, source in enumerate(["a", "b", "a", "b", "a"]):

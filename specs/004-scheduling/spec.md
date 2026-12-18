@@ -72,6 +72,10 @@ sources' runs proceed.
    it, its mode, whether it was a dry run or forced, which documents were
    rejected and why, how many texts were stored and purged, and the
    checkpoint it ended on (FR-SCH-09).
+4. **Given** a source whose run was cancelled partway or closed as
+   interrupted at a restart, **when** the next cadence comes round, **then**
+   it runs from the same checkpoint and completes the work left undone; the
+   unfinished run blocks nothing (FR-SCH-14).
 
 ---
 
@@ -201,6 +205,7 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered.
 | FR-SCH-11 | A sync, a purge of stored text, or the retirement of a source's entries, requested from outside the scheduler MUST be queued and executed by the scheduler, one job at a time and never alongside another run of the same source (FR-SCH-05). A request MUST be cancellable until it starts and while it runs: cancelling a running request stops its work at the next document, records the runs it produced as `cancelled` rather than failed, skips the targets not yet started, and ends the request `cancelled`. A request MUST record the run it produced. | done |
 | FR-SCH-12 | The scheduler MUST publish a heartbeat on every tick: when it last ran, whether syncing is approved and where that came from, the summarizer's verdict, and for each credential variable the source configuration names, whether it is set -- names and yes/no only, never a value. | done |
 | FR-SCH-13 | When each source's mechanisms are next due MUST be computable as a pure function of the same inputs as FR-SCH-02, and MUST agree with it: a job `next_due` reports for "now" is a job `due` returns. | done |
+| FR-SCH-14 | A run that was cancelled or interrupted MUST NOT stop its source from syncing again: it stores no checkpoint, so the next scheduled run — of any strategy — starts from the same place and completes the work left undone, and no unfinished run blocks a later one. | done |
 
 ### Key Entities
 
