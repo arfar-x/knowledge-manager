@@ -244,10 +244,10 @@ conditions surfacing. Covers FR-ANS-03, FR-ANS-02 → `done` (SC-007 full).
 - [x] T042 [P] Docs: operator guide (turning on `extract_code`, the review
   queue, fixing facts at the source), configuration reference (the flag in
   `sources.yaml`), README layout — `docs/`, `README.md`
-- [ ] T043 Deploy: pin the extractor tool in the server image —
+- [x] T043 Deploy: pin the extractor tool in the server image —
   `Dockerfile` (server target), `compose.yaml` untouched (no new env vars —
   the five-places rule does not apply)
-- [ ] T044 QA gate (requested): run the qa-do recipe — target, revision,
+- [x] T044 QA gate (requested): run the qa-do recipe — target, revision,
   commands, outcomes, gaps; distinguish authored/executed/skipped/blocked —
   full gates: `uv run pytest`, DB suite with `TEST_DATABASE_URL`, frontend
   gates, personal-data grep (AGENTS.md)

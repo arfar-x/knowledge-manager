@@ -29,6 +29,12 @@ COPY src/ src/
 
 FROM base AS server
 RUN uv sync --frozen --no-dev
+# The code extractor (specs/010-cross-repo-facts): pinned here, in the image
+# that runs the sync. A uv tool, so it keeps its own environment and the
+# frozen app venv never changes. Install it in /usr/local/bin because the
+# server runs as `nobody` and cannot read a root home directory.
+RUN UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin \
+    uv tool install graphifyy==0.9.131
 ENV PATH="/opt/kb/.venv/bin:$PATH" MCP_HOST=0.0.0.0 MCP_PORT=8322
 USER nobody
 EXPOSE 8322
