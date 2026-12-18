@@ -410,6 +410,7 @@ def build_app(
             heartbeat=effective,
             now=now_,
             stats=stats,
+            latest_runs=services.runs.latest_per_source(),
             running_requests=len(running),
             sources_enabled=len(loaded.enabled_sources()) if loaded else 0,
         )

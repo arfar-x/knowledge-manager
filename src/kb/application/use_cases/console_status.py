@@ -10,16 +10,24 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from enum import Enum
+from typing import Mapping
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from kb.application.ports.heartbeat import Heartbeat
-from kb.application.ports.run_log import RunStats
+from kb.application.ports.run_log import RunRecord, RunStats
+from kb.domain.runs import RunStatus
 
 #: A heartbeat older than this means the scheduler is not running: it beats on
 #: every tick (ten seconds) and from its own thread while a long job holds the
 #: tick, so a minute of silence is a dead process, not a busy one.
 SCHEDULER_SILENCE = timedelta(seconds=60)
+
+#: A failed run counts toward the verdict only while it is still the source's
+#: most recent run and younger than this: a failure a later run superseded is
+#: history, not a degraded system (FR-ADM-25). The source cards already show
+#: each source's latest outcome; the verdict agrees with them.
+FAILED_RUN_WINDOW = timedelta(hours=24)
 
 
 class Health(str, Enum):
@@ -45,6 +53,7 @@ def assess(
     heartbeat: Heartbeat | None,
     now: datetime,
     stats: RunStats,
+    latest_runs: Mapping[str, RunRecord],
     running_requests: int = 0,
     sources_enabled: int = 0,
 ) -> Assessment:
@@ -78,9 +87,19 @@ def assess(
                 "The summarizer failed its check, so scheduled runs refuse to catalogue "
                 f"documents undescribed: {heartbeat.summarizer_error or 'no detail'}"
             )
-    if stats.failed:
+    # Only unresolved failures degrade: a failed run a later run of the same
+    # source superseded is history, and the run history says so (FR-ADM-25).
+    stale = sorted(
+        (
+            run
+            for run in latest_runs.values()
+            if run.status is RunStatus.ERROR and (now - run.started_at) <= FAILED_RUN_WINDOW
+        ),
+        key=lambda run: run.source_id,
+    )
+    if stale:
         degraded = True
-        problems.append(f"{stats.failed} run(s) failed in the last 24 hours.")
+        problems.append(f"The latest run failed: {', '.join(run.source_id for run in stale)}.")
     if sources_enabled == 0 and heartbeat is not None and not heartbeat.config_error:
         degraded = True
         problems.append("No source is enabled, so nothing will be catalogued.")

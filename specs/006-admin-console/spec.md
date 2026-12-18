@@ -41,6 +41,10 @@ overview, runs and schedules views; verify each field against the database.
 3. **Given** every source and mechanism, **when** the schedule view loads,
    **then** each shows its cadence, last run and next due, disabled ones
    shown as disabled (FR-ADM-07).
+4. **Given** a source whose most recent run failed, and a source whose
+   failed run a later successful run superseded, **when** the overview
+   loads, **then** the first degrades the verdict and the second does not
+   (FR-ADM-25).
 
 ---
 
@@ -233,6 +237,7 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered.
 | FR-ADM-22 | An operator MUST be able to edit a source's relation vocabulary -- its relation kinds and entity types -- through the same two-step flow as every other source setting, and a vocabulary name the domain refuses MUST be rejected at preview, never at the next sync (FR-REL-02). | done |
 | FR-ADM-23 | A run's detail MUST show the log lines the run recorded about itself -- start, per-document progress, rejections, failure and completion -- and, while a run is in progress, how far it has got and how much is left against the last known total for that source; reading them MUST NOT require the scheduler's logs, and a run that recorded none shows an empty state. | done |
 | FR-ADM-24 | The console MUST offer the search the model-facing doors offer: the same arguments -- the question in the user's own words, the required rewrite in the catalog's language, and the type, tag and limit filters -- and the same payload back: ranked hits each carrying the `fetch` hint that reads the real document and the stale flag, the normalized queries searched, and any notes, so an operator can see exactly what a tool call returns for a given search. The console's search runs with the operator's scope, like every other catalog read here (FR-GRV-03). | done |
+| FR-ADM-25 | The overview's health verdict (FR-ADM-05) MUST count only unresolved failures: a failed run degrades the system only while it is still the most recent run of its source and started within the last 24 hours; a later run of the same source that ended in success or warning MUST resolve it. The problems list MUST name the sources whose most recent run failed. | done |
 
 ### Key Entities
 

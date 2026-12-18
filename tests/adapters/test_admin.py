@@ -336,7 +336,9 @@ def test_responses_are_not_cached_and_cannot_be_framed(client):
 
 def test_the_overview_reports_the_catalog_the_scheduler_and_the_last_day(client, world):
     # Covers: FR-ADM-05
-    finished(world, error="down", at=NOW - timedelta(minutes=30))
+    # A failed run degrades only while it is its source's most recent one, so
+    # this failure sits on a source the successful run below does not supersede.
+    finished(world, error="down", at=NOW - timedelta(minutes=30), source="jira-product")
     finished(world, created=3)
     world.queue.enqueue(SyncRequest(source_id="confluence-eng"), at=NOW)
 
@@ -352,6 +354,19 @@ def test_the_overview_reports_the_catalog_the_scheduler_and_the_last_day(client,
     assert data["refresh_queue"]["pending"] == 1
     assert data["health"] == "degraded"
     assert any("failed" in problem for problem in data["problems"])
+
+
+def test_a_retry_that_succeeds_resolves_the_failed_run_verdict(client, world):
+    # Covers: FR-ADM-25
+    finished(world, error="wiki is down", at=NOW - timedelta(hours=1))
+    first = client.get("/api/overview").json()
+    assert first["health"] == "degraded"
+    assert any("confluence-eng" in problem for problem in first["problems"])
+
+    finished(world, created=2, at=NOW)
+    data = client.get("/api/overview").json()
+    assert data["health"] == "healthy"
+    assert data["runs_24h"]["failed"] == 1  # the history still counts it
 
 
 def test_a_silent_scheduler_is_an_error(client, world):
