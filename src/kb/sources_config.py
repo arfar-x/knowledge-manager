@@ -318,6 +318,11 @@ class GitLabSource(_BaseSource):
     #: secret from being saved into a file that is read by people and by git.
     token_env: str = Field(default="GITLAB_TOKEN", pattern=_ENV_NAME)
     projects: tuple[GitLabProject, ...] = ()
+    #: A group whose projects the source expands at sync time (FR-SRC-08):
+    #: subgroups included, archived excluded. Explicit ``projects`` entries
+    #: are kept and win over a same-path discovery, so a group can be
+    #: narrowed or pinned without leaving it.
+    group: str | None = Field(default=None, min_length=1)
     #: Index the repositories' code structure at sync time (specs/010-cross-
     #: repo-facts, plan P-10): off by default, because extraction runs the
     #: graphify tool on every changed repository and an operator turns it on

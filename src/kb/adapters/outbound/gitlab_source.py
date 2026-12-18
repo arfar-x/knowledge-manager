@@ -117,14 +117,51 @@ class GitLabKnowledgeSource:
         #: project path -> the ref actually used, filled in as projects are read
         #: and reported in the checkpoint.
         self._heads: dict[str, str] = {}
+        #: the expanded project list, computed once per sync instance (FR-SRC-08).
+        self._projects: tuple[GitLabProject, ...] | None = None
 
     @property
     def source_id(self) -> str:
         return self._config.id
 
+    def effective_projects(self) -> tuple[GitLabProject, ...]:
+        """The projects this sync covers: the config's own entries plus, when
+        a group is named, the group's projects (FR-SRC-08). Expanded once per
+        instance -- a sync reads the list several times and must not pay the
+        group listing each time. An explicit entry wins over a same-path
+        discovery: it may pin a ref or narrow the scopes."""
+        if self._projects is None:
+            found: dict[str, GitLabProject] = self._group_projects() if self._config.group else {}
+            found.update({p.path: p for p in self._config.projects})
+            self._projects = tuple(found.values())
+        return self._projects
+
+    def _group_projects(self) -> dict[str, GitLabProject]:
+        found: dict[str, GitLabProject] = {}
+        page = 1
+        while True:
+            response = self._session.get(
+                f"{self._api}/groups/{quote(self._config.group or '', safe='')}/projects",
+                params={
+                    "include_subgroups": "true",
+                    "archived": "false",
+                    "per_page": 100,
+                    "page": page,
+                },
+                timeout=self._timeout,
+            )
+            response.raise_for_status()
+            rows = response.json()
+            for row in rows:
+                path = row["path_with_namespace"]
+                found[path] = GitLabProject(path=path)
+            if len(rows) < 100:
+                return found
+            page += 1
+
     # -- listing -----------------------------------------------------------
     def list_all(self) -> Iterator[SourceDocument]:
-        for project in self._config.projects:
+        for project in self.effective_projects():
             ref = self._ref_for(project)
             for scope in project.scopes:
                 for path in self._tree(project.path, scope, ref):
@@ -140,7 +177,7 @@ class GitLabKnowledgeSource:
         repository somebody just added.
         """
         marks = self._parse_checkpoint(checkpoint)
-        for project in self._config.projects:
+        for project in self.effective_projects():
             ref = self._ref_for(project)
             since = marks.get(project.path)
             if not since:
@@ -161,7 +198,7 @@ class GitLabKnowledgeSource:
 
     def fetch(self, external_id: str) -> SourceDocument | None:
         project_path, _, file_path = external_id.partition(":")
-        project = next((p for p in self._config.projects if p.path == project_path), None)
+        project = next((p for p in self.effective_projects() if p.path == project_path), None)
         if project is None or not file_path:
             return None
         scope = self._scope_for(project, file_path)
@@ -179,7 +216,7 @@ class GitLabKnowledgeSource:
         """Each project's current head, as JSON. Opaque to the caller, which is
         the point: only this adapter knows what its own cursor means."""
         marks: dict[str, str] = {}
-        for project in self._config.projects:
+        for project in self.effective_projects():
             head = self._head_commit(project.path, self._ref_for(project))
             if head:
                 marks[project.path] = head

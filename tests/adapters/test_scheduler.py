@@ -20,6 +20,7 @@ from kb.application.use_cases.sync_source import SyncSource
 from kb.application.ports.knowledge_source import SourceDocument
 from kb.domain.entry import EntryType, Location
 from kb.domain.graph import Vocabulary
+from kb.sources_config import GitLabProject
 from kb.domain.code_graph import (
     CodeMapDraft,
     CodeNode,
@@ -579,7 +580,10 @@ def git_wired(tmp_path, monkeypatch, *, config: str = GIT_CONFIG, checkpoint: st
         type=EntryType.DOC,
         version="1",
     )
-    container.source = FakeKnowledgeSource("git-src", [document], checkpoint=checkpoint)
+    container.source = FakeKnowledgeSource(
+        "git-src", [document], checkpoint=checkpoint,
+        projects=(GitLabProject(path="org/a", ref="main"),),
+    )
     path = tmp_path / "sources.yaml"
     path.write_text(config, encoding="utf-8")
 

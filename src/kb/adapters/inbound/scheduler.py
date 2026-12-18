@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from kb.application.ports.heartbeat import Heartbeat
 from kb.application.ports.sync_queue import (
@@ -47,6 +47,7 @@ from kb.domain.visibility import SourceAccess
 from kb.sources_config import (
     FORM_SOURCE_ID,
     ConfigError,
+    GitLabProject,
     GitLabSource,
     SourcesConfig,
     load,
@@ -513,7 +514,9 @@ class Scheduler:
             # commit moved are extracted. It never fails the sync -- a
             # failure is recorded in the run's log and retried next cadence.
             try:
-                code_counts = self._index_code(source_config, report.checkpoint, collect)
+                code_counts = self._index_code(
+                    source_config, report.checkpoint, collect, source.effective_projects()
+                )
             except Exception as exc:
                 collect(f"code indexing failed: {exc}")
                 logger.exception("code indexing after %s failed", source.source_id)
@@ -555,10 +558,14 @@ class Scheduler:
         config: GitLabSource,
         checkpoint: str | None,
         collect: LineCollector,
+        projects: Sequence[GitLabProject],
     ) -> dict[str, int]:
         """One indexing run over the source's repositories: fetch what moved,
         extract it, store the map and the project's rows, and anchor each
         repository with its `system` entry through the same funnel (FR-SYS-01).
+
+        The project list is the source's own expanded one -- a group-named
+        source arrives here with every discovered project (FR-SRC-08).
         """
         from kb.adapters.outbound.gitlab_source import checkpoint_heads
         from kb.adapters.outbound.source_factory import (
@@ -570,7 +577,7 @@ class Scheduler:
             IndexRepositories,
         )
 
-        projects = tuple(
+        projects_indexed = tuple(
             IndexedProject(
                 source_id=config.id,
                 project_path=project.path,
@@ -578,9 +585,9 @@ class Scheduler:
                 url=f"{config.base_url.rstrip('/')}/{project.path}",
                 location_kind=config.kind,
             )
-            for project in config.projects
+            for project in projects
         )
-        if not projects:
+        if not projects_indexed:
             return {}
         report = IndexRepositories(
             build_code_gateway(config),
@@ -588,7 +595,7 @@ class Scheduler:
             self._container.code_graph,
             self._container.reconcile,
             self._container.clock,
-        ).execute(projects, heads=checkpoint_heads(checkpoint))
+        ).execute(projects_indexed, heads=checkpoint_heads(checkpoint))
         for failure in report.failed:
             collect(f"code indexing failed: {failure}")
             logger.warning("code indexing: %s", failure)

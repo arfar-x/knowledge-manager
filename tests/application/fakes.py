@@ -48,6 +48,7 @@ from kb.domain.merge import Override
 from kb.domain.runs import INTERRUPTED, RunStatus, Trigger, final_status
 from kb.domain.text import normalize, normalize_all
 from kb.domain.visibility import Caller, SourceAccess
+from kb.sources_config import GitLabProject
 
 
 class FakeClock:
@@ -449,14 +450,24 @@ class FakeRelationExtractor:
 
 
 class FakeKnowledgeSource:
-    def __init__(self, source_id: str, documents: Sequence[SourceDocument], checkpoint: str | None = None) -> None:
+    def __init__(
+        self,
+        source_id: str,
+        documents: Sequence[SourceDocument],
+        checkpoint: str | None = None,
+        projects: Sequence[GitLabProject] = (),
+    ) -> None:
         self._source_id = source_id
         self._documents = list(documents)
         self._checkpoint = checkpoint
+        self._projects = tuple(projects)
 
     @property
     def source_id(self) -> str:
         return self._source_id
+
+    def effective_projects(self) -> tuple[GitLabProject, ...]:
+        return self._projects
 
     def changed_since(self, checkpoint: str | None) -> Iterator[SourceDocument]:
         yield from self._documents

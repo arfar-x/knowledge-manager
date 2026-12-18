@@ -60,6 +60,41 @@ sources:
     assert source.projects[0].path == "platform/specs"  # the default was used
 
 
+def test_a_gitlab_group_is_optional_and_must_not_be_empty(tmp_path):
+    # Covers: FR-SRC-08
+    path = write(tmp_path, """
+approved: true
+sources:
+  - id: gitlab
+    kind: gitlab
+    base_url: ${GITLAB_BASE_URL}
+    group: datami
+""")
+    source = load(path, env={"GITLAB_BASE_URL": "https://gitlab.internal"}).source("gitlab")
+    assert source.group == "datami"
+
+    without = write(tmp_path, """
+approved: true
+sources:
+  - id: gitlab
+    kind: gitlab
+    base_url: ${GITLAB_BASE_URL}
+""")
+    plain = load(without, env={"GITLAB_BASE_URL": "https://gitlab.internal"}).source("gitlab")
+    assert plain.group is None, "omitted means no group"
+
+    empty = write(tmp_path, """
+approved: true
+sources:
+  - id: gitlab
+    kind: gitlab
+    base_url: ${GITLAB_BASE_URL}
+    group: ""
+""")
+    with pytest.raises(ConfigError):
+        load(empty, env={"GITLAB_BASE_URL": "https://gitlab.internal"})
+
+
 def test_an_unset_variable_names_the_file_line_and_variable(tmp_path):
     # Covers: FR-CFG-02
     # An empty string here would produce a source pointed at nowhere that fails

@@ -94,6 +94,11 @@ sources:
     # extraction tool ships pinned in the server image -- if it cannot run for
     # one repository, the run records it and continues.
     # extract_code: true
+    # Or name a group instead of listing repositories: every project in it --
+    # subgroups included, archived excluded -- expands at sync time. The
+    # entries under `projects` stay, and a same-path entry wins over the
+    # discovery with its own ref and scopes.
+    # group: platform
     projects:
       - path: platform/specs                 # a whole repo
         scopes: [{ dir: ".", type: spec }]

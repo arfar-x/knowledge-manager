@@ -245,3 +245,112 @@ def test_the_checkpoint_records_a_commit_per_project():
 def test_the_gitlab_adapter_satisfies_the_port():
     gitlab, _ = source((), [])
     assert isinstance(gitlab, KnowledgeSource)
+
+
+# ------------------------------------------------------------------ groups
+def group_row(path: str) -> dict:
+    return {"path_with_namespace": path, "archived": False}
+
+
+def test_a_group_expands_to_its_projects():
+    # Covers: FR-SRC-08
+    gitlab, session = source(
+        (), [StubResponse([group_row("datami/alpha"), group_row("datami/beta")])], group="datami"
+    )
+
+    projects = gitlab.effective_projects()
+
+    assert [p.path for p in projects] == ["datami/alpha", "datami/beta"]
+    url, params = session.requests[0]
+    assert url == "https://gitlab.internal/api/v4/groups/datami/projects"
+    assert params == {
+        "include_subgroups": "true", "archived": "false", "per_page": 100, "page": 1,
+    }
+
+
+def test_an_explicit_entry_wins_over_a_same_path_discovery():
+    # Covers: FR-SRC-08
+    explicit = GitLabProject(path="datami/alpha", ref="trunk")
+    gitlab, _ = source(
+        (explicit,), [StubResponse([group_row("datami/alpha"), group_row("datami/beta")])],
+        group="datami",
+    )
+
+    by_path = {p.path: p for p in gitlab.effective_projects()}
+
+    assert by_path["datami/alpha"] is explicit, "the config's ref and scopes are kept"
+    assert set(by_path) == {"datami/alpha", "datami/beta"}
+
+
+def test_group_listing_paginates_until_a_short_page():
+    # Covers: FR-SRC-08
+    page_one = [group_row(f"datami/repo-{i}") for i in range(100)]
+    gitlab, session = source(
+        (), [StubResponse(page_one), StubResponse([group_row("datami/last")])], group="datami"
+    )
+
+    projects = gitlab.effective_projects()
+
+    assert len(projects) == 101
+    assert projects[-1].path == "datami/last"
+    assert session.requests[1][1]["page"] == 2
+
+
+def test_a_group_path_is_url_encoded():
+    # Covers: FR-SRC-08
+    gitlab, session = source((), [StubResponse([])], group="sub/group")
+
+    gitlab.effective_projects()
+
+    assert session.requests[0][0] == "https://gitlab.internal/api/v4/groups/sub%2Fgroup/projects"
+
+
+def test_without_a_group_no_group_listing_is_made():
+    # Covers: FR-SRC-08
+    project = GitLabProject(path="platform/specs", ref="main")
+    gitlab, session = source((project,), [])
+
+    assert gitlab.effective_projects() == (project,)
+    assert session.requests == []
+
+
+def test_list_all_walks_a_discovered_project():
+    # Covers: FR-SRC-08
+    gitlab, _ = source(
+        (),
+        [
+            StubResponse([group_row("datami/alpha")]),   # the group listing
+            StubResponse({"default_branch": "trunk"}),    # the project's default ref
+            StubResponse([blob("readme.md")]),            # the tree
+            TextResponse("# Readme"),                     # the file
+        ],
+        group="datami",
+    )
+
+    documents = list(gitlab.list_all())
+
+    assert [d.external_id for d in documents] == ["datami/alpha:readme.md"]
+    assert documents[0].location.url == (
+        "https://gitlab.internal/datami/alpha/-/blob/trunk/readme.md"
+    )
+
+
+def test_fetch_reaches_a_discovered_project():
+    # Covers: FR-SRC-08
+    gitlab, _ = source(
+        (),
+        [
+            StubResponse([group_row("datami/alpha")]),
+            StubResponse({"default_branch": "trunk"}),
+            StubResponse([blob("readme.md")]),
+            TextResponse("# Readme"),
+            TextResponse("# Readme"),  # the fetch's own read
+        ],
+        group="datami",
+    )
+    list(gitlab.list_all())
+
+    document = gitlab.fetch("datami/alpha:readme.md")
+
+    assert document is not None
+    assert document.body == "# Readme"
