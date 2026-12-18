@@ -22,26 +22,26 @@ the ids it flips. One atomic commit per story, on the requester's approval.
 **Purpose**: the schema, the ports, the domain models and the fakes every
 story builds on. No story work begins before this phase is green.
 
-- [ ] T001 Migration `005_code_graph.sql`: `code_map`, `code_node`,
+- [x] T001 Migration `005_code_graph.sql`: `code_map`, `code_node`,
   `code_edge`, `fact`, `review_decision` per data-model.md —
   `src/kb/adapters/outbound/sql/migrations/005_code_graph.sql` (append-only
   rules, capability 007; `kb init` applies it)
-- [ ] T002 [P] Domain models — `src/kb/domain/code_graph.py`:
+- [x] T002 [P] Domain models — `src/kb/domain/code_graph.py`:
   `CodeNodeDraft`, `CodeEdgeDraft`, `UrlRef`, `CodeMapDraft`, `FactDraft`,
   `Decision` (frozen pydantic, `extra="forbid"`; kind/relation single-token
   validators; stable `fact_key`; invalid draft impossible to construct)
-- [ ] T003 [P] Port `CodeGateway` (`head`, `archive`) —
+- [x] T003 [P] Port `CodeGateway` (`head`, `archive`) —
   `src/kb/application/ports/code_gateway.py` (plan P-4)
-- [ ] T004 [P] Port `CodeExtractor` (`extract` → `CodeMapDraft`, typed
+- [x] T004 [P] Port `CodeExtractor` (`extract` → `CodeMapDraft`, typed
   unavailable error) — `src/kb/application/ports/code_extractor.py`
   (plan P-1)
-- [ ] T005 [P] Port `CodeGraphStore` (write side: `replace_map`,
+- [x] T005 [P] Port `CodeGraphStore` (write side: `replace_map`,
   `get_map_commit`, `replace_graph`, `clear_project`, `rebuild_all`; read
   side declared here, proven in US2) —
   `src/kb/application/ports/code_graph_store.py` (NFR-CRF-03)
-- [ ] T006 [P] In-memory fakes: `FakeCodeGateway`, `FakeCodeExtractor`,
+- [x] T006 [P] In-memory fakes: `FakeCodeGateway`, `FakeCodeExtractor`,
   `FakeCodeGraphStore` — extend `tests/application/fakes.py`
-- [ ] T007 Port-model test: the fakes satisfy the protocols by `isinstance`
+- [x] T007 Port-model test: the fakes satisfy the protocols by `isinstance`
   — `tests/application/test_ports_models.py`
 - [ ] T008 Container wiring + grants — `src/kb/container.py`;
   `sql/grants.sql` (SELECT on the five tables for the query role) and

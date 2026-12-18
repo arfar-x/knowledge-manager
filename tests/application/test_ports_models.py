@@ -95,6 +95,22 @@ def test_the_fakes_for_the_graph_layer_satisfy_their_ports():
     assert isinstance(FakeRelationExtractor(), RelationExtractor)
 
 
+def test_the_fakes_for_the_code_layer_satisfy_their_ports():
+    # Covers: NFR-ARC-04
+    from kb.application.ports.code_extractor import CodeExtractor
+    from kb.application.ports.code_gateway import CodeGateway
+    from kb.application.ports.code_graph_store import CodeGraphStore
+    from tests.application.fakes import (
+        FakeCodeExtractor,
+        FakeCodeGateway,
+        FakeCodeGraphStore,
+    )
+
+    assert isinstance(FakeCodeGateway(), CodeGateway)
+    assert isinstance(FakeCodeExtractor(), CodeExtractor)
+    assert isinstance(FakeCodeGraphStore(FakeEntryStore()), CodeGraphStore)
+
+
 def test_the_graph_introduces_no_embeddings_or_vector_store():
     # Covers: NFR-GRP-05
     # Structural retrieval only: no embeddings service, no vector store --

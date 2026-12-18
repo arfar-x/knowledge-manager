@@ -12,6 +12,11 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Iterable, Iterator, Mapping, Sequence
 
+from kb.application.ports.code_graph_store import (
+    CodeRebuildReport,
+    ConsumerHit,
+    ProjectGraph,
+)
 from kb.application.ports.entry_store import ContentSlice
 from kb.application.ports.extractor import ExtractionDraft
 from kb.application.ports.form_records import FormRecord
@@ -22,6 +27,15 @@ from kb.application.ports.run_log import RunRecord, RunStats
 from kb.application.ports.sync_queue import RequestStatus, SyncRequest
 from kb.application.ports.summarizer import SummaryDraft
 from kb.domain.content import RawContent
+from kb.domain.code_graph import (
+    CodeEdge,
+    CodeMapDraft,
+    CodeNode,
+    RepoMap,
+    cross_repo_edges,
+    fact_key,
+    normalize_path,
+)
 from kb.domain.entry import Entry, EntryType
 from kb.domain.graph import Chunk, Edge, Extraction
 from kb.domain.merge import Override
@@ -653,6 +667,14 @@ class FakeSyncQueue:
             self._replace(request_id, status=RequestStatus.FAILED, finished_at=at, error=error)
         return len(stuck)
 
+    def blank_payload(self, request_id: int, key: str) -> None:
+        request = next((r for r in self.requests if r.id == request_id), None)
+        if request is None or request.payload is None or key not in request.payload:
+            return
+        payload = dict(request.payload)
+        del payload[key]
+        self._replace(request_id, payload=payload or None)
+
 
 class FakeHeartbeats:
     def __init__(self) -> None:
@@ -761,3 +783,242 @@ class FakeFormRecords:
 
     def delete(self, slug: str) -> bool:
         return self.records.pop(slug, None) is not None
+
+
+class FakeCodeGateway:
+    """The code layer's fetch door in memory: head commits and archives are
+    staged up front, and every fetch is counted, so "an unchanged commit
+    costs no fetch" is observed as the absence of calls."""
+
+    def __init__(self) -> None:
+        #: project -> head commit (None when the project has no commits)
+        self.heads: dict[str, str | None] = {}
+        #: (project, ref) -> archive bytes
+        self.archives: dict[tuple[str, str], bytes] = {}
+        self.fetches: list[tuple[str, str | None]] = []
+        #: projects whose fetch fails -- one repo's outage is one repo's problem
+        self.fail_for: set[str] = set()
+
+    def head(self, project: str, *, ref: str | None = None) -> str | None:
+        self.fetches.append((project, ref))
+        if project in self.fail_for:
+            raise RuntimeError(f"{project} is unreachable")
+        return self.heads.get(project)
+
+    def archive(self, project: str, *, ref: str) -> bytes:
+        self.fetches.append((project, ref))
+        if project in self.fail_for:
+            raise RuntimeError(f"{project} is unreachable")
+        if (project, ref) not in self.archives:
+            raise KeyError(f"no archive staged for {project} at {ref}")
+        return self.archives[(project, ref)]
+
+
+class FakeCodeExtractor:
+    """The extractor port in memory: drafts are staged per project, calls
+    and failures are observable, and the tool itself never exists here."""
+
+    def __init__(self, default: CodeMapDraft | None = None) -> None:
+        #: project -> the draft extraction produces
+        self.drafts: dict[str, CodeMapDraft] = {}
+        self.default = default
+        self.calls: list[tuple[str, str]] = []
+        #: projects whose extraction fails -- reported and skipped, never fatal
+        self.fail_for: set[str] = set()
+
+    def extract(self, archive: bytes, *, project: str, commit: str) -> CodeMapDraft:
+        self.calls.append((project, commit))
+        if project in self.fail_for:
+            raise RuntimeError(f"{project} could not be extracted")
+        if project in self.drafts:
+            return self.drafts[project]
+        if self.default is not None:
+            return self.default
+        raise AssertionError(f"no draft staged for {project}")
+
+
+class FakeCodeGraphStore:
+    """The code layer in memory, split the way the port is: `replace_map`
+    keeps the raw map (the rebuild source), `replace_graph` writes the rows
+    the funnel resolved, and `rebuild_all` re-derives the whole layer from
+    the maps alone -- through the same domain matching the real store runs,
+    so a test sees one derivation, never two.
+
+    Visibility is not copied here: reads consult the entry store's source
+    access, the single source of truth the SQL predicates join against, so
+    a row is visible exactly when its repository's source is (FR-CGR-06)."""
+
+    def __init__(self, entries: "FakeEntryStore") -> None:
+        self._entries = entries
+        self.maps: dict[tuple[str, str], CodeMapDraft] = {}
+        self.nodes: list[CodeNode] = []
+        self.edges: list[CodeEdge] = []
+        #: replace_map calls, in order: "unchanged commit, zero work" is the
+        #: absence of entries here.
+        self.replaced: list[tuple[str, str]] = []
+        #: replace_graph calls, in order.
+        self.graph_writes: list[tuple[str, str]] = []
+        self.rebuilds = 0
+
+    # -- write side ----------------------------------------------------------
+
+    def replace_map(self, source_id, project_path, *, commit, draft) -> None:  # noqa: ANN001 - port shape
+        self.maps[(source_id, project_path)] = draft
+        self.replaced.append((source_id, project_path))
+
+    def get_map_commit(self, source_id: str, project_path: str) -> str | None:
+        draft = self.maps.get((source_id, project_path))
+        return draft.commit if draft is not None else None
+
+    def stored_maps(self) -> tuple[RepoMap, ...]:
+        return tuple(
+            RepoMap(source_id=s, project_path=p, draft=d)
+            for (s, p), d in self.maps.items()
+        )
+
+    def replace_graph(self, source_id, project_path, *, commit, nodes, edges) -> None:  # noqa: ANN001 - port shape
+        self.graph_writes.append((source_id, project_path))
+        self.nodes = [
+            n for n in self.nodes
+            if (n.source_id, n.project_path) != (source_id, project_path)
+        ]
+        self.nodes.extend(nodes)
+        # Only the project's OWN rows go with it. A cross edge pointing into
+        # the project belongs to the calling repository -- its commit did not
+        # change, so its rows are not rewritten (FR-CGR-01); a stale one
+        # dangles harmlessly until its owner is re-indexed or the layer is
+        # rebuilt.
+        self.edges = [
+            e for e in self.edges
+            if (e.source_id, e.project_path) != (source_id, project_path)
+        ]
+        self.edges.extend(edges)
+
+    def clear_project(self, source_id: str, project_path: str) -> int:
+        self.maps.pop((source_id, project_path), None)
+        before = len(self.nodes)
+        self.nodes = [
+            n for n in self.nodes
+            if (n.source_id, n.project_path) != (source_id, project_path)
+        ]
+        self.edges = [
+            e for e in self.edges
+            if (e.source_id, e.project_path) != (source_id, project_path)
+            and (e.to_source_id, e.to_project_path) != (source_id, project_path)
+        ]
+        return before - len(self.nodes)
+
+    def rebuild_all(self) -> CodeRebuildReport:
+        self.rebuilds += 1
+        repos = [
+            RepoMap(source_id=s, project_path=p, draft=d)
+            for (s, p), d in self.maps.items()
+        ]
+        self.nodes = [
+            CodeNode(
+                source_id=s, project_path=p, node_key=n.node_key, kind=n.kind,
+                label=n.label, evidence=n.evidence,
+            )
+            for (s, p), d in self.maps.items()
+            for n in d.nodes
+        ]
+        self.edges = [
+            CodeEdge(
+                source_id=s, project_path=p, relation=e.relation, from_key=e.from_key,
+                to_source_id=s, to_project_path=p, to_key=e.to_key,
+                confidence=e.confidence, evidence=e.evidence,
+            )
+            for (s, p), d in self.maps.items()
+            for e in d.edges
+        ] + list(cross_repo_edges(repos))
+        return CodeRebuildReport(
+            projects=len(self.maps), nodes=len(self.nodes), edges=len(self.edges), skipped=0
+        )
+
+    # -- read side -----------------------------------------------------------
+
+    def _visible(self, source_id: str, caller: Caller) -> bool:
+        if caller.operator:
+            return True
+        access = self._entries.visibility.get(source_id)
+        return access is not None and caller.can_see(access)
+
+    def find_targets(self, query: str, *, caller: Caller, limit: int) -> tuple[CodeNode, ...]:
+        hits: list[CodeNode] = []
+        for n in self.nodes:
+            if not self._visible(n.source_id, caller):
+                continue
+            if query == n.node_key or query == n.label or (
+                n.kind == "endpoint" and normalize_path(query) == normalize_path(n.label)
+            ):
+                hits.append(n)
+            if len(hits) >= limit:
+                break
+        return tuple(hits)
+
+    def consumers_of(
+        self, targets: Sequence[CodeNode], *, caller: Caller, limit: int
+    ) -> tuple[ConsumerHit, ...]:
+        keys = {(t.source_id, t.project_path, t.node_key) for t in targets}
+        hits: list[ConsumerHit] = []
+        for e in self.edges:
+            if (e.to_source_id, e.to_project_path, e.to_key) not in keys:
+                continue
+            # A hop is served only when both ends are visible (FR-REL-06).
+            if not (self._visible(e.source_id, caller) and self._visible(e.to_source_id, caller)):
+                continue
+            consumer = next(
+                (
+                    n for n in self.nodes
+                    if (n.source_id, n.project_path, n.node_key)
+                    == (e.source_id, e.project_path, e.from_key)
+                ),
+                None,
+            )
+            if consumer is None:
+                continue
+            hits.append(
+                ConsumerHit(
+                    consumer=consumer, relation=e.relation,
+                    confidence=e.confidence, evidence=e.evidence,
+                )
+            )
+            if len(hits) >= limit:
+                break
+        return tuple(hits)
+
+    def successors_of(
+        self, targets: Sequence[CodeNode], *, caller: Caller, limit: int
+    ) -> tuple[ConsumerHit, ...]:
+        keys = {(t.source_id, t.project_path, t.node_key) for t in targets}
+        hits: list[ConsumerHit] = []
+        for e in self.edges:
+            if (e.source_id, e.project_path, e.from_key) not in keys:
+                continue
+            if not (self._visible(e.source_id, caller) and self._visible(e.to_source_id, caller)):
+                continue
+            successor = next(
+                (
+                    n for n in self.nodes
+                    if (n.source_id, n.project_path, n.node_key)
+                    == (e.to_source_id, e.to_project_path, e.to_key)
+                ),
+                None,
+            )
+            if successor is None:
+                continue
+            hits.append(
+                ConsumerHit(
+                    consumer=successor, relation=e.relation,
+                    confidence=e.confidence, evidence=e.evidence,
+                )
+            )
+            if len(hits) >= limit:
+                break
+        return tuple(hits)
+
+
+    def project_graph(self, source_id: str, *, limit: int) -> ProjectGraph:
+        nodes = [n for n in self.nodes if n.source_id == source_id][:limit]
+        edges = [e for e in self.edges if e.source_id == source_id][:limit]
+        return ProjectGraph(nodes=tuple(nodes), edges=tuple(edges))
