@@ -324,6 +324,51 @@ What to know:
 - The admin console's Graph view is read-only: top nodes, one node's
   record, its relations and its excerpts. It never writes the graph.
 
+### 8. Optionally, index code structure (the code layer)
+
+A GitLab source can additionally index its repositories' structure: their
+endpoints, events, topics, jobs and the edges between them, as a second
+derived layer under the document graph. It answers "what breaks if I change
+this?" and "what happens when this fires?" over the code, every hop carrying
+the relation and the evidence that connect it. It is off by default.
+
+Turn it on per source in `sources.yaml`:
+
+```yaml
+sources:
+  - id: payments-api
+    kind: gitlab
+    base_url: https://git.example.com
+    token_env: GITLAB_TOKEN
+    projects: [org/payments-api]
+    extract_code: true
+```
+
+What to know:
+
+- Indexing runs at sync time, for each repository whose commit changed: the
+  source's own archive is fetched once per repository (the same read-only
+  token the source already uses) and parsed locally by the extraction tool.
+  No model call, no clone, and nothing is ever written to the repository.
+- Each indexed repository gets exactly one catalog entry of type `system`,
+  located at the repository's URL -- created through the same single write
+  funnel as every other entry. Impact and trace answers group their hops
+  under it, with the entry's owning team when it has one.
+- Claims about the code arrive in two grades. What the parser states
+  explicitly is live at once. What it infers waits in the console's **Review**
+  queue until a human accepts, rejects or corrects it; a decision is stored
+  beside the claim, survives regeneration, and is cleared when the evidence
+  it judged moves. Until then an inferred claim reaches no answer.
+- Facts are derived data: fix them at the source. Re-syncing a repository
+  re-extracts it, and your decisions survive the re-extraction.
+- `kb code rebuild` recomputes the code graph from the stored maps in one
+  transaction -- the ops path after a migration or an extraction change.
+  Facts and decisions survive it: they are the human lens over the layer and
+  cannot be recomputed. Sync a source to re-extract the maps.
+- Visibility inherits from the source: code nodes are served only to callers
+  who can see the source's entries, and a trace crossing a visibility
+  boundary stops there -- the invisible remainder never appears.
+
 ## How it stays current
 
 Four mechanisms, each switchable per source in `config/sources.yaml`:
@@ -367,6 +412,7 @@ kb status                     # counts by source and type, overrides, gaps, sche
 kb sources                    # what is configured, and which switch each mechanism is on
 kb sync --source <id> [--mode incremental] [--dry-run]
 kb graph rebuild              # recompute the edge layer after a vocabulary change
+kb code rebuild               # recompute the code graph after a migration or extraction change
 kb gaps                       # searches that found nothing
 kb override set --id <entry> --summary 'en=Better text' --note 'why'
 kb override clear --id <entry>
@@ -445,12 +491,13 @@ token, remove the three variables and restart.
 | Form records | Knowledge you write by hand (below) |
 | Schedules | Each source's mechanisms: cadence, last run, next due. Cadences are edited on the source |
 | Reports | Every run — scheduled, requested, webhook or CLI — with counts, the documents it rejected, and the error |
+| Review | The inferred claims about code, waiting for a human: accept, reject or correct each one, with instructions for the re-extraction. Explicit claims never appear here — they are live without review |
 | Issues | Failed runs, sources the scheduler cannot authenticate, refreshes that keep failing, and **searches that found nothing**, each with a shortcut to write the missing record |
 
 **What it can and cannot do.** The console never writes the catalog; its
 database role cannot. Triggering a sync, purging kept text, retiring a source's
-entries and publishing a record are *requests* that `kb-scheduler` executes on
-its next tick (about ten seconds), one at a time, so a request waits behind a
+entries, publishing a record and deciding a review item are *requests* that
+`kb-scheduler` executes on its next tick (about ten seconds), one at a time, so a request waits behind a
 sync that is already running. The screens say "queued", then "running", then
 show the run.
 

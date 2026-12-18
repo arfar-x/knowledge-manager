@@ -239,9 +239,9 @@ conditions surfacing. Covers FR-ANS-03, FR-ANS-02 → `done` (SC-007 full).
 - [x] T040 [P] CLI verb `kb code rebuild` — one JSON document (front-door
   X); the ops path after a migration or extraction change —
   `src/kb/adapters/inbound/cli.py`
-- [ ] T041 [P] Glossary: code map, code graph, fact, decision, system
+- [x] T041 [P] Glossary: code map, code graph, fact, decision, system
   entry — `specs/glossary.md`
-- [ ] T042 [P] Docs: operator guide (turning on `extract_code`, the review
+- [x] T042 [P] Docs: operator guide (turning on `extract_code`, the review
   queue, fixing facts at the source), configuration reference (the flag in
   `sources.yaml`), README layout — `docs/`, `README.md`
 - [ ] T043 Deploy: pin the extractor tool in the server image —

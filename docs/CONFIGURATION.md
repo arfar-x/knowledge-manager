@@ -152,6 +152,16 @@ extraction cache key, so the next sync re-extracts that source's documents;
 `kb graph rebuild` recomputes the edge layer from the cache without waiting for
 a sync.
 
+A GitLab source may also set `extract_code: true` (default `false`), which
+indexes the repositories' code structure -- endpoints, events, topics, jobs
+and their edges -- at sync time (specs/010-cross-repo-facts). The sync fetches
+each changed repository's archive with the source's own token and parses it
+with the extraction tool, which ships pinned in the server image; if the tool
+cannot run for one repository, the run records it and continues. There is no
+new environment variable, and the flag changes nothing about what the
+repository is -- it only says what `kb` derives from it. Inferred claims wait
+in the console's review queue; see the operator guide.
+
 ## Backup
 
 Losing the `kb_data` volume costs the gap log, the sync checkpoints, the console's

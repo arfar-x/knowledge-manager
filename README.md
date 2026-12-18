@@ -23,6 +23,10 @@ real document live from its source, **with the asking user's own credentials**.
 - 🔗 **Locate** it: every hit names the exact call that fetches the real thing.
 - 🕸️ **See what relates** to what: a derived graph layer — positioned excerpts
   and typed relations with provenance — extracted at sync time, never written by hand.
+- 🧬 **See what code connects**: a second derived layer over repositories —
+  endpoints, events, topics, jobs and the edges between them — answering
+  "what breaks if I change this?" and "what happens when this fires?", each
+  hop with its evidence. Inferred claims wait for a human in a review queue.
 - 🔄 **Stay fresh** without babysitting: it fills and refreshes itself.
 - 🖥️ **Operate** it from an opt-in admin console: see what ran, queue syncs, edit sources, hold hand-written records.
 
@@ -37,7 +41,7 @@ flowchart LR
     S["📄 Sources<br/>Confluence · Jira · GitLab"] --> Y["⚙️ Scheduler<br/>sync + summarize"]
     Y --> C[("🗃️ Catalog<br/>Postgres")]
     Y -. "derived at sync" .-> G[("🕸️ Graph<br/>chunks + edges")]
-    C --> M["🔌 MCP server<br/>kb_search · kb_get<br/>kb_entity · kb_related"]
+    C --> M["🔌 MCP server<br/>kb_search · kb_get<br/>kb_entity · kb_related<br/>kb_impact · kb_trace"]
     G --> M
     M --> A["🤖 Client / agent"]
     A -. "reads live, as the user" .-> S
@@ -112,9 +116,11 @@ docker compose --profile cli run --rm kb-cli status
 | `kb_get` | Everything the catalog knows about one entry, and, for a source that opts in to keeping text, the document itself, page by page |
 | `kb_entity` | "What is X?" — one named thing's aliases and the entries describing it, grouped by source, from stored data alone; can be the first call |
 | `kb_related` | One entry's typed relations as bounded context, each with the provenance excerpt it was read from and a fetch hint for the other side |
+| `kb_impact` | "What breaks if I change this?" — the structural blast radius of a route, endpoint or symbol over the code graph, each hop with the relation and evidence that connect it |
+| `kb_trace` | "What happens when this fires?" — one event, topic or path traced through services, topics and teams, in either direction, from stored data alone |
 
 All are **read-only**. The `kb` CLI (`init`, `check`, `status`, `search`, `get`,
-`sync`, `sources`, `discover`, `override`, `gaps`, `graph rebuild`) prints one JSON document per command.
+`sync`, `sources`, `discover`, `override`, `gaps`, `graph rebuild`, `code rebuild`) prints one JSON document per command.
 
 ---
 
@@ -145,10 +151,10 @@ It is not part of `pytest`.
 
 ```
 src/kb/
-  domain/          🧠 pure rules: entries, text normalization, ranking, merging, visibility
+  domain/          🧠 pure rules: entries, text normalization, ranking, merging, visibility, code graph
   application/     🎯 use cases + ports (Protocols); no I/O
   adapters/
-    outbound/      🔌 Postgres, the source kinds, the summarizer, source-file editing, `kb init`
+    outbound/      🔌 Postgres, the source kinds, the code extractor, the summarizer, source-file editing, `kb init`
     inbound/       🚪 cli, mcp_server, scheduler, webhook, admin/ (the console's API)
   resources/       📄 the sources.yaml template
 frontend/          🖥️ the admin console's web app (built into its own image only)
