@@ -72,6 +72,10 @@ class Container:
     #: `kb_impact`: the bounded walk over the code layer, answering "what
     #: breaks if I change this?" from stored data alone.
     impact: Any = None
+    #: The semantic pass (spec 010, US3): infers facts at sync time on the
+    #: model endpoint. None when no endpoint is configured -- then the
+    #: review queue simply stays empty and nothing degrades.
+    fact_pipeline: Any = None
     #: Closes whatever else was opened for the above.
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
@@ -145,6 +149,7 @@ def build(settings: Settings | None = None) -> Container:
         forms=PostgresFormRecords(store.connection),
         code_graph=code_graph,
         impact=ImpactWalk(code_graph, entries=store),
+        fact_pipeline=build_fact_pipeline(settings),
         _closers=[beat_connection.close],
     )
 
@@ -172,6 +177,21 @@ def build_extractor(settings: Settings):
     from kb.adapters.outbound.llm_summarizer import LlmRelationExtractor
 
     return LlmRelationExtractor(
+        base_url=settings.summarizer_url,
+        model=settings.summarizer_model,
+        api_key=settings.summarizer_api_key,
+    )
+
+
+def build_fact_pipeline(settings: Settings):
+    """The fact inference pipeline on the same endpoint, or None when there
+    is none: then the semantic pass is skipped and the review queue stays
+    empty -- nothing else degrades (spec 010, US3)."""
+    if not settings.summarizer_configured:
+        return None
+    from kb.adapters.outbound.llm_summarizer import LlmFactPipeline
+
+    return LlmFactPipeline(
         base_url=settings.summarizer_url,
         model=settings.summarizer_model,
         api_key=settings.summarizer_api_key,
@@ -233,6 +253,10 @@ class AdminContainer:
     related: Any = None
     #: `SearchCatalog` wired exactly as the model-facing door's (FR-ADM-24).
     search: Any = None
+    #: The code layer, read-only for the review queue (specs/010-cross-repo-
+    #: facts): the console's role cannot write facts or decisions, and the
+    #: review routes only read the queue and enqueue decisions (FR-COR-02).
+    code_graph: Any = None
     #: Room for what later parts of the console add.
     extras: dict[str, Any] = field(default_factory=dict)
 
@@ -255,6 +279,7 @@ def build_admin(settings: Settings | None = None) -> AdminContainer:
 
     from kb.adapters.outbound.postgres_sources import PostgresSourceHistory
     from kb.adapters.outbound.postgres_graph import PostgresGraphStore
+    from kb.adapters.outbound.postgres_code_graph import PostgresCodeGraphStore
     from kb.adapters.outbound.postgres_store import PostgresEntryStore
     from kb.adapters.outbound.source_factory import BUILDABLE_KINDS, missing_credentials
     from kb.adapters.outbound.sources_editor import RuamelSourceEditor
@@ -274,6 +299,7 @@ def build_admin(settings: Settings | None = None) -> AdminContainer:
     queue = PostgresSyncQueue(store.connection)
     forms = PostgresFormRecords(store.connection)
     graph = PostgresGraphStore(store.connection)
+    code_graph = PostgresCodeGraphStore(store.connection)
     summarizer = build_summarizer(settings) if settings.summarizer_configured else None
 
     def scheduler_credentials():
@@ -296,6 +322,7 @@ def build_admin(settings: Settings | None = None) -> AdminContainer:
         ),
         graph=graph,
         related=RelatedContext(store, graph),
+        code_graph=code_graph,
         search=SearchCatalog(
             store, clock, default_limit=settings.default_limit, stale_after=settings.stale_after
         ),

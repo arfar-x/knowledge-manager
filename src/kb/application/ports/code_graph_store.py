@@ -31,7 +31,9 @@ from kb.domain.code_graph import (
     CodeMapDraft,
     CodeNode,
     Confidence,
+    Decision,
     Evidence,
+    FactDraft,
     RepoMap,
 )
 from kb.domain.visibility import Caller
@@ -59,6 +61,36 @@ class ProjectGraph(BaseModel):
 
     nodes: tuple[CodeNode, ...] = ()
     edges: tuple[CodeEdge, ...] = ()
+
+
+class FactWriteReport(BaseModel):
+    """What one `upsert_facts` call did: the facts stored (new or updated by
+    their stable key) and the decisions cleared because the evidence they
+    judged moved (FR-FCT-03, FR-FCT-04)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    stored: int = 0
+    decisions_cleared: int = 0
+
+
+class ReviewRow(BaseModel):
+    """One fact in the console's review view: the claim as stored, plus the
+    decision that still applies to it -- None while none does, which is what
+    "pending" means (FR-COR-04)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    fact: FactDraft
+    decision: Decision | None = None
+
+    @property
+    def fact_key(self) -> str:
+        return self.fact.key
+
+    @property
+    def pending(self) -> bool:
+        return self.decision is None
 
 
 class CodeRebuildReport(BaseModel):
@@ -165,4 +197,49 @@ class CodeGraphStore(Protocol):
         """One source's stored nodes and edges, bounded: the surface the
         inference pipeline reads at sync time. No caller filter -- inference
         runs for the scheduler, which sees every source (FR-VIS-12)."""
+        ...
+
+    def source_has_facts(self, source_id: str) -> bool:
+        """Whether any stored fact names this source. The cheap guard that
+        keeps a steady-state sync from re-asking the model when nothing
+        changed, and a first (or retried) inference from waiting forever."""
+        ...
+
+    def upsert_facts(self, facts: Sequence[FactDraft]) -> FactWriteReport:
+        """Store facts by their stable key (FR-FCT-03): a re-inference updates
+        the row instead of duplicating it, and a decision judged against an
+        older evidence version stops applying and is cleared here -- eagerly,
+        at index time (FR-FCT-04, FR-COR-04)."""
+        ...
+
+    def get_fact(self, key: str) -> FactDraft | None:
+        """One fact by its key, decisions aside. None when there is no such
+        fact; the caller decides what that means (the console's 404)."""
+        ...
+
+    def store_decision(self, decision: Decision) -> None:
+        """Store the decision beside the generated item, keyed
+        `(item_kind, item_key)` (FR-COR-01): it survives regeneration and is
+        applied on read until the evidence it judged moves."""
+        ...
+
+    def review_facts(
+        self, *, caller: Caller, limit: int
+    ) -> tuple[ReviewRow, ...]:
+        """The review queue (FR-COR-04, FR-COR-05): the doubtful inferred
+        facts, each with the decision that still applies to it -- None while
+        none does. Explicit-grade facts never appear; they are live without
+        review (FR-FCT-02). Pending is the absence of an applied decision,
+        never a state: a fact whose evidence moved shows up pending again by
+        construction."""
+        ...
+
+    def live_facts_for(
+        self, nodes: Sequence[CodeNode], *, caller: Caller, limit: int
+    ) -> tuple[FactDraft, ...]:
+        """The facts an answer may rely on, for the nodes it names: a fact
+        whose subject or object is one of the nodes (key or label). Live means
+        explicit-grade, or judged and not rejected; an unjudged inferred fact
+        is still waiting in the queue and is not live (FR-FCT-02). Visible
+        exactly when every repository it names is (FR-ANS-04)."""
         ...

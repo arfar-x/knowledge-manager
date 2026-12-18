@@ -31,12 +31,17 @@ from pydantic import ValidationError
 from kb.application.ports.code_graph_store import (
     CodeRebuildReport,
     ConsumerHit,
+    FactWriteReport,
+    ProjectGraph,
+    ReviewRow,
 )
 from kb.domain.code_graph import (
     CodeEdge,
     CodeMapDraft,
     CodeNode,
+    Decision,
     Evidence,
+    FactDraft,
     RepoMap,
     cross_repo_edges,
     normalize_path,
@@ -68,6 +73,44 @@ def _caller_params(caller: Caller) -> dict[str, object]:
 
 def _evidence_json(evidence: Evidence) -> str:
     return json.dumps(evidence.model_dump())
+
+
+#: The fail-closed rule for facts (FR-ANS-04): a fact is visible exactly when
+#: every repository it names is. One invisible repo hides the whole fact --
+#: a source with no visibility row is visible to nobody, so the `NOT EXISTS`
+#: over the unnested repos fails closed.
+def _all_repos_visible_sql(repos_expr: str) -> str:
+    return f"""NOT EXISTS (
+    SELECT 1 FROM unnest({repos_expr}) AS rv(repo)
+     WHERE NOT (
+        %(operator)s
+        OR EXISTS (
+            SELECT 1 FROM source_visibility v WHERE v.source_id = rv.repo
+              AND ((cardinality(v.roles) > 0 AND v.roles && %(roles)s::text[])
+                OR (cardinality(v.roles) = 0
+                    AND (cardinality(v.groups) = 0 OR v.groups && %(groups)s::text[])))))
+)"""
+
+
+#: The fact columns, in the order `_row_to_fact` reads them.
+_FACT_COLUMNS = (
+    "fact_key, kind, subject, object, grade, confidence, repos, evidence,"
+    " conditions, evidence_at"
+)
+
+
+def _row_to_fact(row: dict) -> FactDraft:
+    return FactDraft(
+        kind=row["kind"],
+        subject=row["subject"],
+        object=row["object"],
+        grade=row["grade"],
+        confidence=row["confidence"],
+        repos=tuple(row["repos"]),
+        evidence=Evidence.model_validate(row["evidence"]),
+        conditions=tuple(row["conditions"]),
+        evidence_at=row["evidence_at"],
+    )
 
 
 class PostgresCodeGraphStore:
@@ -463,6 +506,188 @@ class PostgresCodeGraphStore:
                 )
             )
         return tuple(hits)
+
+    # -- the fact layer: inferred claims and the human lens -------------------
+
+    def project_graph(self, source_id: str, *, limit: int) -> ProjectGraph:
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT source_id, project_path, node_key, kind, label, evidence
+                  FROM code_node WHERE source_id = %s
+                 ORDER BY node_key LIMIT %s
+                """,
+                (source_id, limit),
+            )
+            nodes = tuple(_row_to_node(row) for row in cursor.fetchall())
+            cursor.execute(
+                """
+                SELECT source_id, project_path, relation, from_key,
+                       to_source_id, to_project_path, to_key, confidence, evidence
+                  FROM code_edge WHERE source_id = %s
+                 ORDER BY from_key, to_key LIMIT %s
+                """,
+                (source_id, limit),
+            )
+            edges = tuple(
+                CodeEdge(
+                    source_id=row["source_id"], project_path=row["project_path"],
+                    relation=row["relation"], from_key=row["from_key"],
+                    to_source_id=row["to_source_id"],
+                    to_project_path=row["to_project_path"], to_key=row["to_key"],
+                    confidence=row["confidence"],
+                    evidence=Evidence.model_validate(row["evidence"]),
+                )
+                for row in cursor.fetchall()
+            )
+        return ProjectGraph(nodes=nodes, edges=edges)
+
+    def source_has_facts(self, source_id: str) -> bool:
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT 1 FROM fact WHERE %s = ANY(repos) LIMIT 1", (source_id,)
+            )
+            return cursor.fetchone() is not None
+
+    def upsert_facts(self, facts: Sequence[FactDraft]) -> FactWriteReport:
+        if not facts:
+            return FactWriteReport()
+        with self._connection.transaction(), self._connection.cursor() as cursor:
+            cursor.executemany(
+                """
+                INSERT INTO fact
+                    (fact_key, kind, subject, object, grade, confidence,
+                     repos, evidence, conditions, evidence_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)
+                ON CONFLICT (fact_key) DO UPDATE SET
+                    kind = EXCLUDED.kind, subject = EXCLUDED.subject,
+                    object = EXCLUDED.object, grade = EXCLUDED.grade,
+                    confidence = EXCLUDED.confidence, repos = EXCLUDED.repos,
+                    evidence = EXCLUDED.evidence, conditions = EXCLUDED.conditions,
+                    evidence_at = EXCLUDED.evidence_at, updated_at = now()
+                """,
+                [
+                    (
+                        fact.key, fact.kind, fact.subject, fact.object, fact.grade.value,
+                        fact.confidence, list(fact.repos), _evidence_json(fact.evidence),
+                        list(fact.conditions), fact.evidence_at,
+                    )
+                    for fact in facts
+                ],
+            )
+            # Eager clear: a decision judged an older evidence version stops
+            # applying the moment the fact moves -- cleared here, at index
+            # time, so no old decision ever masks a new version (FR-FCT-04,
+            # FR-COR-04). The read guard in review_facts/live_facts_for is
+            # the second half of the same rule.
+            cursor.execute(
+                """
+                DELETE FROM review_decision d
+                 USING fact f
+                 WHERE d.item_kind = 'fact' AND d.item_key = f.fact_key
+                   AND d.evidence_at <> f.evidence_at
+                   AND f.fact_key = ANY(%s)
+                """,
+                ([fact.key for fact in facts],),
+            )
+            cleared = cursor.rowcount
+        return FactWriteReport(stored=len(facts), decisions_cleared=cleared)
+
+    def get_fact(self, key: str) -> FactDraft | None:
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                f"SELECT {_FACT_COLUMNS} FROM fact WHERE fact_key = %s", (key,)
+            )
+            row = cursor.fetchone()
+        return _row_to_fact(row) if row else None
+
+    def store_decision(self, decision: Decision) -> None:
+        with self._connection.transaction(), self._connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO review_decision
+                    (item_kind, item_key, action, correction, evidence_at, decided_by)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (item_kind, item_key) DO UPDATE SET
+                    action = EXCLUDED.action, correction = EXCLUDED.correction,
+                    evidence_at = EXCLUDED.evidence_at,
+                    decided_by = EXCLUDED.decided_by, decided_at = now()
+                """,
+                (
+                    decision.item_kind, decision.item_key, decision.action.value,
+                    decision.correction, decision.evidence_at, decision.decided_by,
+                ),
+            )
+
+    def review_facts(
+        self, *, caller: Caller, limit: int
+    ) -> tuple[ReviewRow, ...]:
+        params = {"limit": limit, **_caller_params(caller)}
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                SELECT f.fact_key, f.kind, f.subject, f.object, f.grade, f.confidence,
+                       f.repos, f.evidence, f.conditions, f.evidence_at,
+                       d.action AS d_action, d.correction,
+                       d.evidence_at AS d_evidence_at, d.decided_by, d.decided_at
+                  FROM fact f
+                  LEFT JOIN review_decision d
+                    ON d.item_kind = 'fact' AND d.item_key = f.fact_key
+                 WHERE f.grade = 'inferred'
+                   AND {_all_repos_visible_sql("f.repos")}
+                 ORDER BY COALESCE(d.evidence_at = f.evidence_at, FALSE), f.fact_key
+                 LIMIT %(limit)s
+                """,
+                params,
+            )
+            rows = cursor.fetchall()
+        out: list[ReviewRow] = []
+        for row in rows:
+            decision = None
+            if row["d_action"] is not None and row["d_evidence_at"] == row["evidence_at"]:
+                # The read guard: a decision whose evidence version moved
+                # reads as none -- pending is the absence of an applying
+                # decision, never a state to clear (FR-COR-04).
+                decision = Decision(
+                    item_kind="fact", item_key=row["fact_key"],
+                    action=row["d_action"], correction=row["correction"],
+                    evidence_at=row["d_evidence_at"], decided_by=row["decided_by"],
+                    decided_at=row["decided_at"],
+                )
+            out.append(ReviewRow(fact=_row_to_fact(row), decision=decision))
+        return tuple(out)
+
+    def live_facts_for(
+        self, nodes: Sequence[CodeNode], *, caller: Caller, limit: int
+    ) -> tuple[FactDraft, ...]:
+        if not nodes:
+            return ()
+        names = sorted({n.node_key for n in nodes} | {n.label for n in nodes})
+        params = {"names": names, "limit": limit, **_caller_params(caller)}
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                SELECT f.fact_key, f.kind, f.subject, f.object, f.grade, f.confidence,
+                       f.repos, f.evidence, f.conditions, f.evidence_at
+                  FROM fact f
+                  LEFT JOIN review_decision d
+                    ON d.item_kind = 'fact' AND d.item_key = f.fact_key
+                 WHERE (f.subject = ANY(%(names)s) OR f.object = ANY(%(names)s))
+                   AND {_all_repos_visible_sql("f.repos")}
+                   -- Live means: explicit-grade, or judged and not rejected.
+                   -- An unjudged inferred fact is still waiting in the queue
+                   -- (FR-FCT-02); a rejected one is excluded but its row
+                   -- stays (FR-COR-04).
+                   AND (f.grade = 'explicit'
+                        OR (d.action IS NOT NULL AND d.evidence_at = f.evidence_at
+                            AND d.action <> 'reject'))
+                 ORDER BY f.fact_key
+                 LIMIT %(limit)s
+                """,
+                params,
+            )
+            rows = cursor.fetchall()
+        return tuple(_row_to_fact(row) for row in rows)
 
 
 def _row_to_node(row: dict) -> CodeNode:

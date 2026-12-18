@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Calendar,
+  ClipboardCheck,
   Database,
   FileCheck,
   FileText,
@@ -23,6 +24,7 @@ export const NAV = [
   { id: 'forms', label: 'Form records', icon: FileText },
   { id: 'schedules', label: 'Schedules', icon: Calendar },
   { id: 'reports', label: 'Reports', icon: FileCheck },
+  { id: 'review', label: 'Review', icon: ClipboardCheck },
   { id: 'search', label: 'Search', icon: Search },
   { id: 'graph', label: 'Graph', icon: Share2 },
   { id: 'issues', label: 'Issues', icon: AlertTriangle },

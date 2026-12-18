@@ -27,6 +27,8 @@ import type {
   GraphNodeResponse,
   GraphRelationsResponse,
   GraphChunksResponse,
+  ReviewAction,
+  ReviewResponse,
 } from './types';
 
 export interface RunFilters {
@@ -119,4 +121,11 @@ export const api = {
     ),
   graphChunks: (entryId: string, limit = 100) =>
     get<GraphChunksResponse>(`/api/graph/nodes/${encodeURIComponent(entryId)}/chunks${query({ limit })}`),
+
+  // The review queue: the read end of the correction pipeline. A decision is
+  // a queued request, never a write to generated data (FR-COR-02).
+  review: (cursor?: string | null, limit = 50) =>
+    get<ReviewResponse>(`/api/review${query({ limit, cursor: cursor || undefined })}`),
+  reviewDecision: (factKey: string, body: { action: ReviewAction; instructions?: string }) =>
+    post<{ request_id: number }>(`/api/review/${encodeURIComponent(factKey)}/decision`, body),
 };

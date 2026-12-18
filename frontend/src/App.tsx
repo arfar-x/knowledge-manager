@@ -11,6 +11,7 @@ import { FormsView } from './features/forms/FormsView';
 import { GraphView } from './features/graph/GraphView';
 import { IssuesView } from './features/issues/IssuesView';
 import { OverviewView } from './features/overview/OverviewView';
+import { ReviewView } from './features/review/ReviewView';
 import { RunsView, type RunStatusFilter } from './features/runs/RunsView';
 import { SchedulesView } from './features/schedules/SchedulesView';
 import { SearchView } from './features/search/SearchView';
@@ -72,6 +73,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         {current === 'reports' && (
           <RunsView openRunId={runId} initialStatus={runStatus} onOpenRun={openRun} onCloseRun={() => navigate('reports')} />
         )}
+        {current === 'review' && <ReviewView />}
         {current === 'search' && <SearchView />}
         {current === 'graph' && <GraphView param={route.param} onNavigate={navigate} />}
         {current === 'issues' && <IssuesView onOpenRun={openRun} onWriteRecord={(query) => navigate('forms', `new:${query}`)} />}

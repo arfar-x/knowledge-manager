@@ -214,21 +214,21 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered. Statuses:
 
 | id | Requirement | Status |
 |---|---|---|
-| FR-FCT-01 | A fact MUST be an inferred claim — a consumer, a provider, a served endpoint, a relay, a condition, a convention — carrying evidence and a pipeline confidence tag. Facts MUST NOT be catalog entries and MUST NOT appear in search results. | planned |
-| FR-FCT-02 | Every fact MUST record its contract grade: explicit (derived from a contract artifact such as an OpenAPI document) or inferred (derived from code analysis). Explicit-grade facts MUST be live without human review by default; doubtful inferred facts MUST enter the review queue. | planned |
-| FR-FCT-03 | Facts MUST carry a stable fact key, so re-sync updates the existing fact rather than duplicating it. | planned |
-| FR-FCT-04 | When a commit's changes touch a path, every fact touching that path — as evidence, as consumer or as provider — MUST re-enter the extraction pipeline. A stored decision MUST NOT mask a new evidence version: the decision clears, and the pipeline judges the new version on its own. | planned |
-| FR-FCT-05 | Fact relation kinds MUST come from the console-managed closed vocabulary; a kind outside it MUST be rejected and counted, never stored (the rule FR-REL-02 establishes). | planned |
+| FR-FCT-01 | A fact MUST be an inferred claim — a consumer, a provider, a served endpoint, a relay, a condition, a convention — carrying evidence and a pipeline confidence tag. Facts MUST NOT be catalog entries and MUST NOT appear in search results. | done |
+| FR-FCT-02 | Every fact MUST record its contract grade: explicit (derived from a contract artifact such as an OpenAPI document) or inferred (derived from code analysis). Explicit-grade facts MUST be live without human review by default; doubtful inferred facts MUST enter the review queue. | done |
+| FR-FCT-03 | Facts MUST carry a stable fact key, so re-sync updates the existing fact rather than duplicating it. | done |
+| FR-FCT-04 | When a commit's changes touch a path, every fact touching that path — as evidence, as consumer or as provider — MUST re-enter the extraction pipeline. A stored decision MUST NOT mask a new evidence version: the decision clears, and the pipeline judges the new version on its own. | done |
+| FR-FCT-05 | Fact relation kinds MUST come from the console-managed closed vocabulary; a kind outside it MUST be rejected and counted, never stored (the rule FR-REL-02 establishes). | done |
 
 ### Correction-feedback pipeline — `FR-COR`
 
 | id | Requirement | Status |
 |---|---|---|
-| FR-COR-01 | The system MUST provide a correction-feedback pipeline for inferred data: a decision — accept, reject or correct — stored beside the generated item, surviving regeneration, applied on read, and cleared when the item's evidence moves. It generalizes the override pattern beyond entries; existing entry overrides MUST keep working unchanged. | planned |
-| FR-COR-02 | Review actions MUST be carried as sync-queue request kinds; the console MUST NOT write generated data or decisions directly (the console-never-writes rule). | planned |
-| FR-COR-03 | A correction MUST be one-shot: each correction round uses the standard extraction instructions or fresh instructions supplied with the action. Instructions MUST NOT persist into later re-extractions unless a future capability says otherwise. | planned |
-| FR-COR-04 | Pending MUST be a query — the absence of a stored decision — not a state. Reject MUST leave the generated row intact and exclude it from answers; accept MUST make it live. Nothing a reject stores is ever destroyed. | planned |
-| FR-COR-05 | Items the pipeline flags as uncertain — including edges tagged ambiguous by the extractor — MUST surface in the review queue with their evidence and confidence. | planned |
+| FR-COR-01 | The system MUST provide a correction-feedback pipeline for inferred data: a decision — accept, reject or correct — stored beside the generated item, surviving regeneration, applied on read, and cleared when the item's evidence moves. It generalizes the override pattern beyond entries; existing entry overrides MUST keep working unchanged. | done |
+| FR-COR-02 | Review actions MUST be carried as sync-queue request kinds; the console MUST NOT write generated data or decisions directly (the console-never-writes rule). | done |
+| FR-COR-03 | A correction MUST be one-shot: each correction round uses the standard extraction instructions or fresh instructions supplied with the action. Instructions MUST NOT persist into later re-extractions unless a future capability says otherwise. | done |
+| FR-COR-04 | Pending MUST be a query — the absence of a stored decision — not a state. Reject MUST leave the generated row intact and exclude it from answers; accept MUST make it live. Nothing a reject stores is ever destroyed. | done |
+| FR-COR-05 | Items the pipeline flags as uncertain — including edges tagged ambiguous by the extractor — MUST surface in the review queue with their evidence and confidence. | done |
 
 ### Answer tools — `FR-ANS`
 

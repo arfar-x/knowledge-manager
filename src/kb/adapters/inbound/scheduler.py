@@ -33,11 +33,13 @@ from kb.application.ports.sync_queue import (
     RequestStatus,
     SyncRequest,
 )
+from kb.application.use_cases.infer_facts import InferFacts
 from kb.application.use_cases.refresh_entries import RefreshEntries
 from kb.application.use_cases.run_recorder import LineCollector, RunRecorder
 from kb.application.use_cases.schedule import Job, JobKind, ScheduleState, due
 from kb.application.use_cases.sync_source import Mode
 from kb.config import process_environment
+from kb.domain.code_graph import Decision, DecisionAction, FactDraft
 from kb.domain.content import ContentPolicy
 from kb.domain.graph import Vocabulary
 from kb.domain.runs import RunStatus, Trigger
@@ -516,6 +518,20 @@ class Scheduler:
                 collect(f"code indexing failed: {exc}")
                 logger.exception("code indexing after %s failed", source.source_id)
             collect.flush()
+        fact_counts: dict[str, int] = {}
+        if not dry_run and isinstance(source_config, GitLabSource) and source_config.extract_code:
+            # The semantic pass rides the same successful sync (plan P-3's
+            # reasoning, FR-FCT-01): when the code layer moved, or when
+            # nothing was stored yet -- a first inference, or one retried
+            # after a failed round. It never fails the sync either (SC-007).
+            try:
+                fact_counts = self._infer_facts(
+                    source.source_id, source_config, config, code_counts, collect
+                )
+            except Exception as exc:
+                collect(f"fact inference failed: {exc}")
+                logger.exception("fact inference after %s failed", source.source_id)
+            collect.flush()
         if report.rejected:
             logger.warning("%s rejected %d documents: %s", source.source_id,
                            len(report.rejected), "; ".join(report.rejected[:5]))
@@ -528,6 +544,7 @@ class Scheduler:
                     }
                 ),
                 **code_counts,
+                **fact_counts,
             },
             rejected=report.rejected,
             checkpoint=report.checkpoint,
@@ -584,6 +601,45 @@ class Scheduler:
             "code_skipped": report.skipped,
             "code_systems": report.systems,
             "code_failed": len(report.failed),
+        }
+
+    def _infer_facts(
+        self,
+        source_id: str,
+        source_config: GitLabSource,
+        config: SourcesConfig,
+        code_counts: Mapping[str, int],
+        collect: LineCollector,
+    ) -> dict[str, int]:
+        """One inference round over a source's stored graph (FR-FCT-01).
+
+        Runs when the code layer just moved, or when the source has no
+        stored facts yet -- the retry guard for a round that failed or never
+        ran, which stored nothing and must not wait forever. A steady-state
+        sync with nothing moved and something stored asks the model nothing.
+        """
+        pipeline = getattr(self._container, "fact_pipeline", None)
+        store = getattr(self._container, "code_graph", None)
+        if pipeline is None or store is None:
+            return {}
+        if not (code_counts.get("code_indexed", 0) or not store.source_has_facts(source_id)):
+            return {}
+        report = InferFacts(store, pipeline).execute(
+            source_id, vocabulary=config.vocabulary_for(source_config)
+        )
+        if report.failed:
+            collect("fact inference failed; the next sync retries it")
+            return {"facts_failed": 1}
+        if report.skipped:
+            return {}
+        collect(
+            f"fact inference: stored={report.stored} rejected={report.rejected} "
+            f"decisions_cleared={report.decisions_cleared}"
+        )
+        return {
+            "facts_stored": report.stored,
+            "facts_rejected": report.rejected,
+            "facts_decisions_cleared": report.decisions_cleared,
         }
 
     #: How often an out-of-step set of manual records is retried.
@@ -709,6 +765,12 @@ class Scheduler:
             self._serve(request, config, config_error)
 
     def _serve(self, request: SyncRequest, config: SourcesConfig | None, config_error: str | None) -> None:
+        if request.kind is RequestKind.REVIEW_FACT:
+            # A review decision is not a sync: it names one fact, carries out
+            # accept/reject/correct, and blanks a correction's instructions
+            # once they have run (FR-COR-02, FR-COR-03). It writes no run.
+            self._serve_review(request, config)
+            return
         run_ids: list[int] = []
         errors: list[str] = []
         cancelled = False
@@ -771,6 +833,93 @@ class Scheduler:
             )
         except Exception:
             logger.exception("could not record the outcome of request %s", request.id)
+
+    def _serve_review(self, request: SyncRequest, config: SourcesConfig | None) -> None:
+        """Carry one review decision out (FR-COR-02). The console only queued
+        it; this is the one place a decision is written, and the one place a
+        correction's instructions are used -- then blanked, so the text never
+        persists into later re-extractions (FR-COR-03)."""
+        payload = request.payload or {}
+        fact_key = payload.get("fact_key")
+        action = payload.get("action")
+        instructions = payload.get("instructions")
+        errors: list[str] = []
+        try:
+            self._carry_out_review(request, fact_key, action, instructions, config)
+        except Exception as exc:  # noqa: BLE001 - one bad decision, one report
+            errors.append(str(exc).strip() or type(exc).__name__)
+            logger.exception("review request %s failed", request.id)
+        if instructions is not None:
+            # Used one round: blank them from the row so they never persist.
+            try:
+                self._queue.blank_payload(request.id, "instructions")
+            except Exception:  # noqa: BLE001
+                logger.exception("could not blank request %s's instructions", request.id)
+        try:
+            self._queue.finish_request(
+                request.id,
+                at=self._now(),
+                status=RequestStatus.FAILED if errors else RequestStatus.DONE,
+                error="; ".join(errors) or None,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("could not record the outcome of request %s", request.id)
+
+    def _carry_out_review(
+        self,
+        request: SyncRequest,
+        fact_key: str | None,
+        action: str | None,
+        instructions: str | None,
+        config: SourcesConfig | None,
+    ) -> None:
+        if not fact_key or not action:
+            raise ValueError("a review request must name a fact and an action")
+        decision_action = DecisionAction(action)  # a bad value raises here
+        store = self._container.code_graph
+        fact = store.get_fact(fact_key)
+        if fact is None:
+            raise ValueError(f"no fact {fact_key}")
+        if decision_action is DecisionAction.CORRECT:
+            # One re-extraction round with the fresh instructions; the fact it
+            # judges is the version that comes back (FR-COR-03).
+            self._rerun_inference(fact, instructions, config)
+            fact = store.get_fact(fact_key) or fact
+        store.store_decision(
+            Decision(
+                item_kind="fact",
+                item_key=fact.key,
+                action=decision_action,
+                correction=instructions if decision_action is DecisionAction.CORRECT else None,
+                evidence_at=fact.evidence_at,
+                decided_by=request.requested_by,
+            )
+        )
+
+    def _rerun_inference(
+        self, fact: FactDraft, instructions: str | None, config: SourcesConfig | None
+    ) -> None:
+        """One inference round over the sources a fact names, with the
+        correction's instructions (FR-COR-03). The model is consulted here, at
+        sync, never on a question path."""
+        pipeline = getattr(self._container, "fact_pipeline", None)
+        if pipeline is None:
+            raise ValueError("no fact pipeline configured; cannot run a correction round")
+        for source_id in fact.repos:
+            vocabulary = self._vocabulary_for_source(source_id, config)
+            InferFacts(self._container.code_graph, pipeline).execute(
+                source_id, vocabulary=vocabulary, instructions=instructions
+            )
+
+    def _vocabulary_for_source(
+        self, source_id: str, config: SourcesConfig | None
+    ) -> Vocabulary | None:
+        if config is None:
+            return None
+        for source in config.sources:
+            if source.id == source_id:
+                return config.vocabulary_for(source)
+        return None
 
     def _targets(self, request: SyncRequest, config: SourcesConfig | None) -> list[str]:
         if request.source_id != ALL_SOURCES:

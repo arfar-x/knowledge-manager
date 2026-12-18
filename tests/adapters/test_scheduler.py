@@ -24,7 +24,10 @@ from kb.domain.code_graph import (
     CodeMapDraft,
     CodeNode,
     CodeNodeDraft,
+    ContractGrade,
+    DecisionAction,
     Evidence,
+    FactDraft,
 )
 from kb.application.ports.sync_queue import RequestKind, RequestStatus, SyncRequest
 from kb.domain.runs import INTERRUPTED, RunStatus, Trigger
@@ -34,6 +37,7 @@ from tests.application.fakes import (
     FakeCodeGateway,
     FakeCodeGraphStore,
     FakeEntryStore,
+    FakeFactPipeline,
     FakeFormRecords,
     FakeHeartbeats,
     FakeKnowledgeSource,
@@ -686,6 +690,211 @@ def test_a_source_without_the_flag_never_indexes(tmp_path, monkeypatch):
     assert len(store.entries) == 1  # the document synced
     assert extractor.calls == []
     assert container.code_graph.replaced == []
+
+
+# -- the semantic pass rides the same sync (spec 010, US3, FR-FCT-01) -------------
+
+FACT_CONFIG = GIT_CONFIG.replace(
+    "    projects:",
+    "    graph: {kinds: [consumes, serves], entity_types: [system]}\n    projects:",
+)
+
+
+def inferred_fact(subject: str = "main", object_: str = "/v1/things", repos=("git-src",)) -> FactDraft:
+    return FactDraft(
+        kind="consumes", subject=subject, object=object_,
+        grade=ContractGrade.INFERRED, confidence=0.6, repos=repos,
+        evidence=Evidence(file="srv.py", line=1, blob="b" * 40),
+        evidence_at="b" * 40,
+    )
+
+
+def test_inference_rides_a_sync_that_indexed_code(tmp_path, monkeypatch):
+    # Covers: FR-FCT-01
+    container, store, scheduler, gateway, extractor = git_wired(
+        tmp_path, monkeypatch, config=FACT_CONFIG, checkpoint='{"org/a": "ca1"}'
+    )
+    pipeline = FakeFactPipeline([inferred_fact()])
+    container.fact_pipeline = pipeline
+
+    scheduler.tick(NOON)
+
+    assert len(pipeline.calls) == 1  # the model was asked once
+    source_id, kinds, _ = pipeline.calls[0]
+    assert source_id == "git-src"
+    assert kinds == ("consumes", "serves")  # the closed vocabulary rides along
+    assert container.code_graph.source_has_facts("git-src")
+    # The run's own log says what the pass did (FR-ADM-23).
+    lines = container.runs.run_lines(container.runs.runs[-1].id)
+    assert any("fact inference: stored=1" in line for line in lines)
+
+
+def test_a_steady_state_sync_asks_the_model_nothing(tmp_path, monkeypatch):
+    # Covers: FR-FCT-01
+    # Nothing moved and something is already stored: the semantic pass stays
+    # out of the way -- the model costs nothing on an unchanged sync.
+    container, store, scheduler, gateway, extractor = git_wired(
+        tmp_path, monkeypatch, config=FACT_CONFIG, checkpoint='{"org/a": "ca1"}'
+    )
+    pipeline = FakeFactPipeline([inferred_fact()])
+    container.fact_pipeline = pipeline
+    scheduler.tick(NOON)
+    after_first = len(pipeline.calls)
+
+    scheduler._state = scheduler._state.model_copy(
+        update={"last_run": {"incremental:git-src": NOON}, "since": NOON}
+    )
+    scheduler._started = True
+    scheduler.tick(NOON + timedelta(minutes=15))
+
+    assert len(pipeline.calls) == after_first  # no second round
+
+
+def test_a_failed_inference_round_is_reported_and_retried(tmp_path, monkeypatch):
+    # Covers: FR-FCT-01
+    # SC-007's shape: the endpoint down degrades the semantic pass to a line
+    # in the run's log; the sync is not failed, and the next sync retries
+    # because nothing was stored.
+    container, store, scheduler, gateway, extractor = git_wired(
+        tmp_path, monkeypatch, config=FACT_CONFIG, checkpoint='{"org/a": "ca1"}'
+    )
+    pipeline = FakeFactPipeline(error=RuntimeError("endpoint down"))
+    container.fact_pipeline = pipeline
+
+    scheduler.tick(NOON)
+
+    lines = container.runs.run_lines(container.runs.runs[-1].id)
+    assert any("fact inference failed" in line for line in lines)
+    # The sync itself completed: the failure is a line in the log, not a run.
+    assert container.runs.get_run(container.runs.runs[-1].id).status is RunStatus.SUCCESS
+
+    scheduler._state = scheduler._state.model_copy(
+        update={"last_run": {"incremental:git-src": NOON}, "since": NOON}
+    )
+    scheduler._started = True
+    scheduler.tick(NOON + timedelta(minutes=15))
+
+    assert len(pipeline.calls) == 2  # the retry happened
+
+
+# -- the review queue: the scheduler carries decisions out (FR-COR-02, FR-COR-03) --
+
+
+def review_request(container, scheduler, fact_key: str, action: str, *, instructions=None):
+    """One review request through the queue, served without a cadence run."""
+    payload: dict = {"fact_key": fact_key, "action": action}
+    if instructions is not None:
+        payload["instructions"] = instructions
+    container.queue.enqueue(
+        SyncRequest(
+            source_id="*", mode="incremental",
+            kind=RequestKind.REVIEW_FACT, payload=payload,
+        ),
+        at=NOON,
+    )
+    scheduler._started = True  # this test is about the request, not the cadence
+    scheduler._serve_requests(scheduler_config(scheduler._sources_file), None)
+    return container.queue.requests[-1]
+
+
+def seeded_review(wired, *, repos=("git-src",)):
+    """A wired scheduler whose code graph holds one inferred fact, pending."""
+    container, store, scheduler, _ = wired
+    container.code_graph = FakeCodeGraphStore(store)
+    fact = inferred_fact(repos=repos)
+    container.code_graph.upsert_facts([fact])
+    return container, store, scheduler, fact
+
+
+def test_an_accept_request_stores_the_decision_and_completes(wired):
+    # Covers: FR-COR-02
+    container, store, scheduler, fact = seeded_review(wired)
+
+    request = review_request(container, scheduler, fact.key, "accept")
+
+    assert request.status is RequestStatus.DONE and request.error is None
+    assert request.run_ids == ()  # a review decision writes no run
+    decision = container.code_graph.decisions[("fact", fact.key)]
+    assert decision.action is DecisionAction.ACCEPT
+    assert decision.decided_by == "admin"
+
+
+def test_a_reject_request_stores_the_decision_and_keeps_the_row(wired):
+    # Covers: FR-COR-02, FR-COR-04
+    # Nothing a reject stores is destroyed: the decision is recorded, the
+    # generated row stays on disk.
+    container, store, scheduler, fact = seeded_review(wired)
+
+    request = review_request(container, scheduler, fact.key, "reject")
+
+    assert request.status is RequestStatus.DONE
+    assert container.code_graph.get_fact(fact.key) is not None
+    assert container.code_graph.decisions[("fact", fact.key)].action is DecisionAction.REJECT
+
+
+def test_a_correct_request_uses_the_instructions_once_then_blanks_them(wired):
+    # Covers: FR-COR-03
+    # One re-extraction round with the fresh instructions; the text is used
+    # for that round and then blanked from the request row, so the history
+    # keeps that a correction happened, never the words.
+    container, store, scheduler, path = wired
+    path.write_text(
+        CONFIG.replace(
+            "spaces: [ENG]",
+            "spaces: [ENG]\n    graph: {kinds: [consumes], entity_types: [system]}",
+        ),
+        encoding="utf-8",
+    )
+    container.code_graph = FakeCodeGraphStore(store)
+    container.code_graph.nodes.append(
+        CodeNode(
+            source_id="confluence-eng", project_path="eng", node_key="fn_x",
+            kind="function", label="fn_x",
+            evidence=Evidence(file="a.py", line=1, blob="b" * 40),
+        )
+    )
+    fact = inferred_fact(subject="fn_x", repos=("confluence-eng",))
+    container.code_graph.upsert_facts([fact])
+    pipeline = FakeFactPipeline([])
+    container.fact_pipeline = pipeline
+
+    request = review_request(
+        container, scheduler, fact.key, "correct",
+        instructions="it redirects, not relays",
+    )
+
+    assert request.status is RequestStatus.DONE
+    # The instructions were used for exactly one round ...
+    assert len(pipeline.calls) == 1
+    assert pipeline.calls[0][2] == "it redirects, not relays"
+    # ... and blanked from the request row.
+    assert request.payload.get("instructions") is None
+    assert request.payload.get("fact_key") == fact.key  # the rest of the payload stays
+    # The decision sits beside the fact, with the operator's words.
+    decision = container.code_graph.decisions[("fact", fact.key)]
+    assert decision.action is DecisionAction.CORRECT
+    assert decision.correction == "it redirects, not relays"
+
+
+def test_a_review_request_for_a_missing_fact_fails_with_a_reason(wired):
+    # Covers: FR-COR-02
+    container, store, scheduler, _ = wired
+    container.code_graph = FakeCodeGraphStore(store)
+
+    request = review_request(container, scheduler, "deadbeef", "accept")
+
+    assert request.status is RequestStatus.FAILED
+    assert "no fact deadbeef" in request.error
+
+
+def test_a_review_request_with_a_bad_action_fails_with_a_reason(wired):
+    # Covers: FR-COR-02
+    container, store, scheduler, fact = seeded_review(wired)
+
+    request = review_request(container, scheduler, fact.key, "telekinesis")
+
+    assert request.status is RequestStatus.FAILED
+    assert "telekinesis" in request.error
 
 
 def test_every_enabled_source_can_be_requested_at_once(wired):

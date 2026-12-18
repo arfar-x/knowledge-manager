@@ -104,6 +104,32 @@ def test_the_console_reads_but_cannot_write_the_graph(admin, store):
     assert _refused(admin, "INSERT INTO graph_extraction (entry_id, content_hash, vocab_version, triples, model) VALUES ('x', 'h', 'v', '[]', 'm')")
 
 
+def test_the_console_reads_but_cannot_write_the_code_layer(admin, store):
+    # Covers: FR-COR-02  (the database half of SC-008)
+    # The code layer is derived like the entry graph, and the decisions over
+    # it enter only as sync_request rows: the console has no write path to
+    # generated data at the database level either.
+    for table in ("code_map", "code_node", "code_edge", "fact", "review_decision"):
+        admin.execute(f"SELECT count(*) FROM {table}").fetchone()
+        assert _refused(admin, f"DELETE FROM {table}"), table
+    assert _refused(
+        admin,
+        "INSERT INTO code_node (source_id, project_path, commit, node_key, kind, label, evidence)"
+        " VALUES ('s', 'p', 'c', 'k', 'function', 'l', '{}')",
+    )
+    assert _refused(admin, "UPDATE code_edge SET relation = 'x'")
+    assert _refused(
+        admin,
+        "INSERT INTO fact (fact_key, kind, subject, object, grade, confidence, repos, evidence, evidence_at)"
+        " VALUES ('k', 'consumes', 's', 'o', 'inferred', 0.5, '{}', '{}', 'c')",
+    )
+    assert _refused(
+        admin,
+        "INSERT INTO review_decision (item_kind, item_key, action, evidence_at, decided_by)"
+        " VALUES ('fact', 'k', 'reject', 'c', 'x')",
+    )
+
+
 # The schema half of FR-SCH-08; the behavior is claimed in tests/adapters/test_scheduler.py.
 def test_a_sync_run_row_can_exist_before_it_has_finished(store):
     with store._connection.cursor() as cursor:

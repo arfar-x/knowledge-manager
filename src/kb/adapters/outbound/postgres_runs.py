@@ -7,6 +7,7 @@ that may read all of this and write only its own part (sql/grants_admin.sql).
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any, Mapping, Sequence
 
@@ -233,7 +234,7 @@ def _run(row: Mapping[str, Any]) -> RunRecord:
 
 _REQUEST_COLUMNS = (
     "id, kind, source_id, mode, dry_run, forced, status, requested_at, requested_by,"
-    " started_at, finished_at, run_ids, error"
+    " started_at, finished_at, run_ids, error, payload"
 )
 
 
@@ -245,13 +246,14 @@ class PostgresSyncQueue(_Base):
             cursor.execute(
                 """
                 INSERT INTO sync_request (kind, source_id, mode, dry_run, forced, requested_at,
-                                          requested_by)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                                          requested_by, payload)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb)
                 RETURNING id
                 """,
                 (
                     request.kind.value, request.source_id, request.mode, request.dry_run,
                     request.forced, at, request.requested_by,
+                    json.dumps(request.payload) if request.payload is not None else None,
                 ),
             )
             return cursor.fetchone()["id"]
@@ -332,6 +334,16 @@ class PostgresSyncQueue(_Base):
                 (at, error),
             )
             return cursor.rowcount
+
+    def blank_payload(self, request_id: int, key: str) -> None:
+        with self._connection.transaction(), self._connection.cursor() as cursor:
+            # The JSONB `-` operator removes the key: a correction's
+            # instructions run one round and are then gone from the row
+            # (FR-COR-03).
+            cursor.execute(
+                "UPDATE sync_request SET payload = payload - %s WHERE id = %s",
+                (key, request_id),
+            )
 
 
 def _request(row: Mapping[str, Any]) -> SyncRequest:

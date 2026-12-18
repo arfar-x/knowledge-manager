@@ -15,7 +15,9 @@ from typing import Iterable, Iterator, Mapping, Sequence
 from kb.application.ports.code_graph_store import (
     CodeRebuildReport,
     ConsumerHit,
+    FactWriteReport,
     ProjectGraph,
+    ReviewRow,
 )
 from kb.application.ports.entry_store import ContentSlice
 from kb.application.ports.extractor import ExtractionDraft
@@ -31,6 +33,10 @@ from kb.domain.code_graph import (
     CodeEdge,
     CodeMapDraft,
     CodeNode,
+    ContractGrade,
+    Decision,
+    DecisionAction,
+    FactDraft,
     RepoMap,
     cross_repo_edges,
     fact_key,
@@ -859,6 +865,10 @@ class FakeCodeGraphStore:
         #: replace_graph calls, in order.
         self.graph_writes: list[tuple[str, str]] = []
         self.rebuilds = 0
+        #: Facts by stable key, and the decisions beside them -- the human
+        #: lens. A rebuild never touches either (FR-COR-01).
+        self.facts: dict[str, FactDraft] = {}
+        self.decisions: dict[tuple[str, str], Decision] = {}
 
     # -- write side ----------------------------------------------------------
 
@@ -1017,8 +1027,95 @@ class FakeCodeGraphStore:
                 break
         return tuple(hits)
 
+    # -- the fact layer ------------------------------------------------------
 
     def project_graph(self, source_id: str, *, limit: int) -> ProjectGraph:
         nodes = [n for n in self.nodes if n.source_id == source_id][:limit]
         edges = [e for e in self.edges if e.source_id == source_id][:limit]
         return ProjectGraph(nodes=tuple(nodes), edges=tuple(edges))
+
+    def source_has_facts(self, source_id: str) -> bool:
+        return any(source_id in fact.repos for fact in self.facts.values())
+
+    def upsert_facts(self, facts) -> FactWriteReport:  # noqa: ANN001 - port shape
+        cleared = 0
+        for fact in facts:
+            key = fact.key
+            previous = self.facts.get(key)
+            self.facts[key] = fact
+            if previous is not None and previous.evidence_at != fact.evidence_at:
+                # The evidence moved: a decision judged the old version stops
+                # applying and is cleared here, eagerly (FR-FCT-04).
+                decision = self.decisions.get(("fact", key))
+                if decision is not None and decision.evidence_at != fact.evidence_at:
+                    del self.decisions[("fact", key)]
+                    cleared += 1
+        return FactWriteReport(stored=len(facts), decisions_cleared=cleared)
+
+    def get_fact(self, key: str) -> FactDraft | None:
+        return self.facts.get(key)
+
+    def store_decision(self, decision: Decision) -> None:
+        self.decisions[(decision.item_kind, decision.item_key)] = decision
+
+    def _applies(self, fact: FactDraft) -> Decision | None:
+        """The decision on a fact, when one exists and still applies: pending
+        is the absence of one (FR-COR-04), and a decision whose evidence
+        version moved reads as none."""
+        decision = self.decisions.get(("fact", fact.key))
+        if decision is None or decision.evidence_at != fact.evidence_at:
+            return None
+        return decision
+
+    def review_facts(
+        self, *, caller: Caller, limit: int
+    ) -> tuple[ReviewRow, ...]:
+        rows: list[ReviewRow] = []
+        for fact in self.facts.values():
+            if fact.grade is not ContractGrade.INFERRED:
+                continue  # explicit-grade facts never wait (FR-FCT-02)
+            if not all(self._visible(repo, caller) for repo in fact.repos):
+                continue
+            rows.append(ReviewRow(fact=fact, decision=self._applies(fact)))
+            if len(rows) >= limit:
+                break
+        return tuple(rows)
+
+    def live_facts_for(
+        self, nodes: Sequence[CodeNode], *, caller: Caller, limit: int
+    ) -> tuple[FactDraft, ...]:
+        names = {n.node_key for n in nodes} | {n.label for n in nodes}
+        live: list[FactDraft] = []
+        for fact in self.facts.values():
+            if fact.subject not in names and fact.object not in names:
+                continue
+            if not all(self._visible(repo, caller) for repo in fact.repos):
+                continue
+            decision = self._applies(fact)
+            if decision is not None:
+                if decision.action is DecisionAction.REJECT:
+                    continue  # excluded from answers, row intact (FR-COR-04)
+            elif fact.grade is not ContractGrade.EXPLICIT:
+                continue  # unjudged and inferred: still waiting (FR-FCT-02)
+            live.append(fact)
+            if len(live) >= limit:
+                break
+        return tuple(live)
+
+
+class FakeFactPipeline:
+    """The fact inference pipeline as a fake (spec 010, US3): drafts handed
+    back as stated, calls recorded, failure as an exception the use case must
+    turn into a report. What a real pipeline does with a model stops here."""
+
+    def __init__(self, drafts=(), error: Exception | None = None) -> None:
+        self._drafts = tuple(drafts)
+        self._error = error
+        #: (source_id, allowed kinds, instructions), in call order.
+        self.calls: list[tuple[str, tuple[str, ...], str | None]] = []
+
+    def infer(self, context, *, instructions: str | None = None):
+        self.calls.append((context.source_id, tuple(context.kinds), instructions))
+        if self._error is not None:
+            raise self._error
+        return self._drafts

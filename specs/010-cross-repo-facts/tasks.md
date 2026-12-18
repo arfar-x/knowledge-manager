@@ -160,17 +160,17 @@ FR-COR-01…05 (SC-005, SC-006, SC-008).
 
 ### Tests first
 
-- [ ] T026 [P] [US3] Inference tests: explicit-grade facts from a contract
+- [x] T026 [P] [US3] Inference tests: explicit-grade facts from a contract
   artifact stay live without review; doubtful inferred facts enter the
   queue with evidence and confidence; out-of-vocabulary kinds rejected and
   counted; `fact_key` stable across re-inference —
   `tests/application/test_fact_inference.py`
-- [ ] T027 [P] [US3] Correction-pipeline tests: decision survives
+- [x] T027 [P] [US3] Correction-pipeline tests: decision survives
   rebuild; applied on read; evidence move clears (eager at index time and
   the read guard); reject leaves the row intact; correct's instructions run
   once and are blanked from the request payload; pending = no applied
   decision — `tests/application/test_review_pipeline.py`
-- [ ] T028 [US3] Integration: fact + decision persistence on real Postgres,
+- [x] T028 [US3] Integration: fact + decision persistence on real Postgres,
   fact visibility (every named repository), the route-set assertion (every
   `/api/review*` route is a safe method or a decision-enqueue writing only
   `sync_request`) — `tests/integration/test_code_graph_store.py`,
@@ -178,27 +178,27 @@ FR-COR-01…05 (SC-005, SC-006, SC-008).
 
 ### Implementation
 
-- [ ] T029 [P] [US3] Domain: `FactDraft` vocabulary check against the
+- [x] T029 [P] [US3] Domain: `FactDraft` vocabulary check against the
   console-managed kinds, `Decision` validation —
   `src/kb/domain/code_graph.py` (FR-FCT-05)
-- [ ] T030 [US3] Store: fact + decision tables in the Postgres adapter
+- [x] T030 [US3] Store: fact + decision tables in the Postgres adapter
   (upsert by `fact_key`; decisions keyed `(item_kind, item_key)`; eager
   clear on changed paths) — `postgres_code_graph.py` (FR-FCT-03…04,
   FR-COR-01, FR-COR-04)
-- [ ] T031 [US3] Inference use case at sync time: contract artifacts first
+- [x] T031 [US3] Inference use case at sync time: contract artifacts first
   (explicit grade), then the model pass over the code graph (doubt flags
   ride the pipeline) — `src/kb/application/use_cases/infer_facts.py`
   (FR-FCT-01…02; model at sync only)
-- [ ] T032 [US3] Queue + scheduler: `RequestKind` for review decisions;
+- [x] T032 [US3] Queue + scheduler: `RequestKind` for review decisions;
   the scheduler carries accept/reject/correct out; correct's one-shot
   re-extraction round; payload instructions blanked at finish (FR-COR-02…03)
-- [ ] T033 [US3] Admin routes per contracts/admin-review.md —
+- [x] T033 [US3] Admin routes per contracts/admin-review.md —
   `src/kb/adapters/inbound/admin/` (GET list + decision-enqueue; session
   rules from capability 006)
-- [ ] T034 [US3] Frontend review queue: pending facts, evidence, the three
+- [x] T034 [US3] Frontend review queue: pending facts, evidence, the three
   actions; `npm test`, `npm run typecheck`, `npm run build` green —
   `frontend/src/features/review/`
-- [ ] T035 [US3] Flip to `done`: FR-FCT-01…05, FR-COR-01…05
+- [x] T035 [US3] Flip to `done`: FR-FCT-01…05, FR-COR-01…05
 
 **Checkpoint**: facts are stored, judged and corrected through the queue;
 the console still never writes generated data.

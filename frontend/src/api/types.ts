@@ -387,3 +387,44 @@ export type SearchRequest = {
   tags?: string[];
   limit?: number;
 };
+
+// -- the review queue (specs/010-cross-repo-facts) --------------------------------
+// Inferred facts waiting for a human decision, with the decision that still
+// applies to each one. The console never writes generated data: a decision is
+// queued as a sync request and the scheduler carries it out.
+
+export interface ReviewEvidence {
+  file: string;
+  line: number | null;
+  /** The git blob SHA of the file at the extracted version. */
+  blob: string;
+}
+
+export interface ReviewDecisionView {
+  action: string;
+  decided_at: string | null;
+}
+
+export interface ReviewRow {
+  fact_key: string;
+  kind: string;
+  subject: string;
+  object: string;
+  grade: string;
+  confidence: number;
+  evidence: ReviewEvidence;
+  /** Every repository the fact names; it is visible exactly when all are. */
+  repos: string[];
+  conditions: string[];
+  /** The absence of an applied decision -- never a state to clear. */
+  pending: boolean;
+  decision: ReviewDecisionView | null;
+}
+
+export interface ReviewResponse {
+  rows: ReviewRow[];
+  /** Opaque; null when the queue is exhausted. */
+  next_cursor: string | null;
+}
+
+export type ReviewAction = 'accept' | 'reject' | 'correct';

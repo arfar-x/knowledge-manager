@@ -24,10 +24,15 @@ from kb.domain.code_graph import (
     CodeNode,
     CodeNodeDraft,
     Confidence,
+    ContractGrade,
+    Decision,
+    DecisionAction,
     Evidence,
+    FactDraft,
     RepoMap,
     UrlRef,
     cross_repo_edges,
+    fact_key,
 )
 from kb.domain.visibility import Caller, SourceAccess
 
@@ -473,3 +478,180 @@ def test_the_walk_sql_reads_a_cycle_and_stays_bounded(cyclic_matrix):
         targets, caller=Caller.operator_tool(), limit=1
     )
     assert len(capped) == 1, "the store's cap bounds the hop"
+
+
+# -- the fact layer: persistence, the human lens, visibility (FR-FCT, FR-COR) -----
+
+
+@pytest.fixture()
+def fact_store(store, code_store):
+    """A code store to hang facts on. The conftest's per-test truncation
+    already clears the fact tables, so each test starts from no facts and no
+    decisions."""
+    return code_store
+
+
+def fact(
+    *,
+    kind: str = "consumes",
+    subject: str = "fn_x",
+    object_: str = "/v1/x",
+    grade: ContractGrade = ContractGrade.INFERRED,
+    confidence: float = 0.6,
+    repos: tuple[str, ...] = ("open",),
+    blob: str = "b" * 40,
+) -> FactDraft:
+    return FactDraft(
+        kind=kind, subject=subject, object=object_, grade=grade,
+        confidence=confidence, repos=repos,
+        evidence=Evidence(file="a.py", line=1, blob=blob),
+        evidence_at=blob,
+    )
+
+
+def decision(f: FactDraft, action: DecisionAction, *, evidence_at: str | None = None) -> Decision:
+    return Decision(
+        item_kind="fact", item_key=f.key, action=action,
+        evidence_at=evidence_at if evidence_at is not None else f.evidence_at,
+        decided_by="operator",
+    )
+
+
+def test_a_fact_and_its_decision_round_trip_through_postgres(fact_store):
+    # Covers: FR-FCT-01, FR-FCT-03, FR-COR-01
+    f = fact()
+    report = fact_store.upsert_facts([f])
+    assert report.stored == 1 and report.decisions_cleared == 0
+
+    loaded = fact_store.get_fact(f.key)
+    assert loaded is not None
+    assert loaded.kind == f.kind and loaded.subject == f.subject
+    assert loaded.grade is ContractGrade.INFERRED
+    assert loaded.repos == f.repos
+    assert loaded.evidence == f.evidence
+
+    fact_store.store_decision(decision(f, DecisionAction.ACCEPT))
+    rows = fact_store.review_facts(caller=Caller.operator_tool(), limit=10)
+    assert len(rows) == 1
+    assert rows[0].decision is not None
+    assert rows[0].decision.action is DecisionAction.ACCEPT
+
+
+def test_re_inference_updates_the_one_row_and_never_duplicates_it(fact_store):
+    # Covers: FR-FCT-03
+    # The same claim at a moved commit: one row, updated by its stable key.
+    first = fact(blob="b" * 40)
+    fact_store.upsert_facts([first])
+    moved = fact(blob="c" * 40, confidence=0.9)
+    report = fact_store.upsert_facts([moved])
+
+    assert report.stored == 1
+    with fact_store._connection.cursor() as cursor:
+        cursor.execute("SELECT count(*) AS n FROM fact")
+        assert cursor.fetchone()["n"] == 1
+    stored = fact_store.get_fact(first.key)
+    assert stored is not None and stored.key == moved.key
+    assert stored.confidence == 0.9
+
+
+def test_moving_the_evidence_clears_the_decision_eagerly(fact_store):
+    # Covers: FR-FCT-04, FR-COR-04
+    # SC-006: the code change that moves a fact's evidence clears its decision
+    # at index time, so no old decision masks the new version.
+    f = fact(blob="b" * 40)
+    fact_store.upsert_facts([f])
+    fact_store.store_decision(decision(f, DecisionAction.ACCEPT))
+
+    moved = fact(blob="c" * 40)
+    report = fact_store.upsert_facts([moved])
+
+    assert report.decisions_cleared == 1
+    with fact_store._connection.cursor() as cursor:
+        cursor.execute("SELECT count(*) AS n FROM review_decision")
+        assert cursor.fetchone()["n"] == 0
+
+
+def test_a_reject_keeps_the_row_and_excludes_it_from_answers(fact_store):
+    # Covers: FR-COR-04
+    # Nothing a reject stores is destroyed: the row stays, the answers skip it.
+    f = fact()
+    fact_store.upsert_facts([f])
+    fact_store.store_decision(decision(f, DecisionAction.REJECT))
+
+    node = CodeNode(
+        source_id="open", project_path="org/open", node_key="fn_x",
+        kind="function", label="fn_x", evidence=f.evidence,
+    )
+    assert fact_store.live_facts_for([node], caller=Caller.operator_tool(), limit=10) == ()
+    assert fact_store.get_fact(f.key) is not None  # the row is intact
+
+
+def test_an_unjudged_inferred_fact_is_not_live_but_an_explicit_one_is(fact_store):
+    # Covers: FR-FCT-02
+    node = CodeNode(
+        source_id="open", project_path="org/open", node_key="fn_x",
+        kind="function", label="fn_x", evidence=ev(),
+    )
+    inferred = fact(subject="fn_x")
+    explicit = fact(subject="fn_y", object_="/v1/y", grade=ContractGrade.EXPLICIT, confidence=1.0)
+    fact_store.upsert_facts([inferred, explicit])
+
+    # The explicit fact is live without review; the inferred one waits.
+    live = fact_store.live_facts_for(
+        [node, CodeNode(
+            source_id="open", project_path="org/open", node_key="fn_y",
+            kind="function", label="fn_y", evidence=ev(),
+        )],
+        caller=Caller.operator_tool(), limit=10,
+    )
+    assert [f.subject for f in live] == ["fn_y"]
+
+
+def test_a_fact_is_visible_only_when_every_repository_it_names_is(fact_store):
+    # Covers: FR-ANS-04
+    # The fail-closed rule, extended to facts: a fact naming open + closed
+    # reads as not there to a caller who cannot see the closed repo.
+    with fact_store._connection.transaction(), fact_store._connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO source_visibility (source_id, roles, groups)"
+            " VALUES ('open', '{}', '{}'), ('closed', '{}', '{eng}')"
+            " ON CONFLICT (source_id) DO UPDATE SET roles = EXCLUDED.roles,"
+            " groups = EXCLUDED.groups"
+        )
+    cross = fact(repos=("open", "closed"))
+    fact_store.upsert_facts([cross])
+    single = fact(subject="fn_single", repos=("open",))
+    fact_store.upsert_facts([single])
+
+    # The cross-repo fact names a hidden repo: an anonymous caller sees only
+    # the single-open one.
+    rows = fact_store.review_facts(caller=Caller.anonymous(), limit=10)
+    assert {r.fact.subject for r in rows} == {"fn_single"}
+    # The group member, who can see the closed repo, sees both.
+    member = fact_store.review_facts(caller=Caller.in_groups(["eng"]), limit=10)
+    assert {r.fact.subject for r in member} == {"fn_x", "fn_single"}
+
+
+def test_successors_of_reads_the_downstream_hop(fact_store):
+    # Covers: FR-ANS-04
+    # A producer -> event -> consumer chain: successors_of climbs the edge in
+    # its stored direction and returns the node at the other end.
+    fact_store.replace_graph(
+        "open", "org/open", commit="c1",
+        nodes=(
+            stored_node("open", "org/open", "svc", "service", "svc()"),
+            stored_node("open", "org/open", "event", "event", "resource.created"),
+        ),
+        edges=(
+            CodeEdge(
+                source_id="open", project_path="org/open", relation="emit",
+                from_key="svc", to_source_id="open", to_project_path="org/open",
+                to_key="event", confidence=Confidence.EXTRACTED, evidence=ev(),
+            ),
+        ),
+    )
+    targets = fact_store.find_targets("svc", caller=Caller.operator_tool(), limit=5)
+    hops = fact_store.successors_of(targets, caller=Caller.operator_tool(), limit=5)
+    assert [h.consumer.node_key for h in hops] == ["event"]
+    assert hops[0].relation == "emit"
+

@@ -133,3 +133,13 @@ CREATE TABLE IF NOT EXISTS review_decision (
     decided_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (item_kind, item_key)
 );
+
+-- ---------------------------------------------------------------------------
+-- Review decisions ride the request queue (FR-COR-02): the console may write
+-- `sync_request` and nothing generated, so an accept/reject/correct is a row
+-- here whose payload names the fact, the action and (for a correct) the
+-- one-shot instructions. The scheduler blanks the instructions once they have
+-- run (FR-COR-03), so `payload` never persists correction text.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE sync_request ADD COLUMN IF NOT EXISTS payload JSONB;

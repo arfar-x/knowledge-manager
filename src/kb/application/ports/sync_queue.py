@@ -20,6 +20,11 @@ class RequestKind(str, Enum):
     #: Soft-delete everything a source produced. For a source that is gone from
     #: the configuration: nothing else would ever retire its entries.
     RETIRE_SOURCE = "retire_source"
+    #: A review decision on generated data (FR-COR-02): the console's accept /
+    #: reject / correct on a fact, carried here because the console may write
+    #: this queue and nothing else. The payload names the fact, the action and
+    #: (for a correct) the one-shot instructions.
+    REVIEW_FACT = "review_fact"
 
 
 class RequestStatus(str, Enum):
@@ -51,6 +56,11 @@ class SyncRequest(BaseModel):
     finished_at: datetime | None = None
     run_ids: tuple[int, ...] = ()
     error: str | None = None
+    #: What the request carries beyond its kind and source: for a review
+    #: decision, the fact key, the action and the one-shot instructions
+    #: (FR-COR-02). The scheduler blanks the instructions once they have run
+    #: (FR-COR-03), so this is never a place instructions persist.
+    payload: dict | None = None
 
 
 @runtime_checkable
@@ -88,4 +98,10 @@ class SyncQueue(Protocol):
 
     def fail_running(self, *, at: datetime, error: str) -> int:
         """At startup: requests left `running` by a scheduler that died."""
+        ...
+
+    def blank_payload(self, request_id: int, key: str) -> None:
+        """Remove one key from a request's payload once it has run. A
+        correction's instructions are used one round and then blanked, so the
+        text never persists into later re-extractions (FR-COR-03)."""
         ...

@@ -97,6 +97,10 @@ class AdminServices:
     #: `SearchCatalog` (FR-ADM-24): the console's copy of `kb_search`, so an
     #: operator can see exactly what a tool call returns. None unwired.
     search: Any = None
+    #: The code layer, read-only for the queue view (specs/010-cross-repo-
+    #: facts): the console's role cannot write facts or decisions, and the
+    #: review routes only read the queue and enqueue decisions (FR-COR-02).
+    code_graph: Any = None
     extras: dict[str, Any] = field(default_factory=dict)
 
 
@@ -137,6 +141,9 @@ MAX_BODY_BYTES = 1024 * 1024
 #: A record's text may be as large as the catalog keeps (spec §6.10), plus the
 #: JSON around it and room for escaping.
 MAX_RECORD_BODY_BYTES = DEFAULT_RAW_CONTENT_MAX_BYTES + 2 * 1024 * 1024
+#: A correction's instructions are a sentence or two, not an essay: the cap
+#: keeps one request's payload small and the re-extraction prompt bounded.
+MAX_INSTRUCTIONS = 2000
 
 
 class RequestTooLarge(InvalidRequest):
@@ -835,6 +842,90 @@ def build_app(
             return _error(409, "already_finished", "that request has already finished or does not exist")
         return _json({"cancelled": request_id})
 
+    # -- the review queue (specs/010-cross-repo-facts, FR-COR-02) ----------------
+    # The console never writes generated data: these routes read the queue of
+    # inferred facts, and a decision is written as one `sync_request` row --
+    # the one table the admin role may write -- which the scheduler alone
+    # carries out. There is no route here that writes a fact, a decision or a
+    # code-graph row (the grant test proves it, SC-008).
+
+    def _code_graph_or_503() -> Response | None:
+        if services.code_graph is None:
+            return _error(503, "review_unavailable", "the code layer is not wired")
+        return None
+
+    def review_row(row: Any) -> dict[str, Any]:
+        fact = row.fact
+        return {
+            "fact_key": fact.key,
+            "kind": fact.kind,
+            "subject": fact.subject,
+            "object": fact.object,
+            "grade": fact.grade.value,
+            "confidence": fact.confidence,
+            "evidence": fact.evidence.model_dump(),
+            "repos": list(fact.repos),
+            "conditions": list(fact.conditions),
+            "pending": row.pending,
+            # The decision that still applies, when one does: pending is the
+            # absence of one, never a state to clear (FR-COR-04).
+            "decision": (
+                {"action": row.decision.action.value, "decided_at": row.decision.decided_at}
+                if row.decision is not None
+                else None
+            ),
+        }
+
+    async def review_list(request: Request) -> Response:
+        unavailable = _code_graph_or_503()
+        if unavailable is not None:
+            return unavailable
+        try:
+            limit = max(1, min(int(request.query_params.get("limit", 50)), 200))
+        except ValueError as exc:
+            raise InvalidRequest("limit must be a number") from exc
+        cursor = request.query_params.get("cursor") or ""
+        try:
+            offset = int(cursor) if cursor else 0
+            if offset < 0:
+                raise ValueError
+        except ValueError as exc:
+            raise InvalidRequest("cursor is not understood") from exc
+        # The queue is paginated -- no full-table route exists (the
+        # overview-first rule). Offset is opaque to the client; the store
+        # serves the queue in order, so the page is a slice of the head. One
+        # row past the page is fetched to know whether another one follows.
+        rows = services.code_graph.review_facts(
+            caller=Caller.operator_tool(), limit=offset + limit + 1
+        )
+        page = rows[offset : offset + limit]
+        return _json(
+            {
+                "rows": [review_row(row) for row in page],
+                "next_cursor": str(offset + limit) if len(rows) > offset + limit else None,
+            }
+        )
+
+    async def review_decision(request: Request) -> Response:
+        unavailable = _code_graph_or_503()
+        if unavailable is not None:
+            return unavailable
+        payload = await _body(request)
+        action = str(payload.get("action", ""))
+        instructions = payload.get("instructions")
+        if instructions is not None:
+            instructions = str(instructions)
+            if len(instructions) > MAX_INSTRUCTIONS:
+                raise InvalidRequest(
+                    f"instructions are capped at {MAX_INSTRUCTIONS} characters"
+                )
+        request_id = request_sync.review_fact(
+            fact_key=str(request.path_params["fact_key"]),
+            action=action,
+            instructions=instructions,
+        )
+        return _json({"request_id": request_id}, 202)
+
     async def purge_content(request: Request) -> Response:
         if request.path_params["source_id"] == FORM_SOURCE_ID:
             raise InvalidRequest("manual records are always kept readable: that is how agents read them")
@@ -1074,6 +1165,8 @@ def build_app(
         Route("/api/sync", api(sync_create), methods=["POST"]),
         Route("/api/sync/requests", api(sync_requests)),
         Route("/api/sync/requests/{request_id}", api(sync_cancel), methods=["DELETE"]),
+        Route("/api/review", api(review_list)),
+        Route("/api/review/{fact_key}/decision", api(review_decision), methods=["POST"]),
         Route("/{path:path}", spa, methods=["GET"]),
     ]
     async def harden(request: Request, call_next):  # noqa: ANN001

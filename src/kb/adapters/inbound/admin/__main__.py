@@ -43,6 +43,7 @@ def main() -> None:  # pragma: no cover -- wiring and uvicorn
         graph=container.graph,
         related=container.related,
         search=container.search,
+        code_graph=container.code_graph,
         sso=build_admin_sso(admin),
         extras=container.extras,
     )
