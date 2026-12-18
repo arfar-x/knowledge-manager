@@ -80,6 +80,28 @@ describe('OverviewView', () => {
     expect(screen.getByText('7 documents · 1 truncated')).toBeInTheDocument();
   });
 
+  it('links the failed-run count to the reports, filtered to errors', async () => {
+    mockFetch(routes());
+    const { onNavigate } = view();
+    const link = await screen.findByRole('button', { name: /1 failed/ });
+    await userEvent.click(link);
+    expect(onNavigate).toHaveBeenCalledWith('reports', 'error');
+  });
+
+  it('offers no failed-run link when nothing failed', async () => {
+    mockFetch(
+      routes({
+        'GET /api/overview': {
+          body: overviewFixture({ runs_24h: { runs: 3, succeeded: 3, warned: 0, failed: 0, running: 0, success_rate: 1 } }),
+        },
+      }),
+    );
+    view();
+    await screen.findByText('Last 24 hours');
+    expect(screen.getByText(/0 failed/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /0 failed/ })).not.toBeInTheDocument();
+  });
+
   it('lists each source with its last run, and opens the run on click', async () => {
     mockFetch(routes());
     const { onNavigate } = view();

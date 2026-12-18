@@ -13,6 +13,7 @@ import { useResource } from '../../lib/useResource';
 import { RunDetailModal } from './RunDetailModal';
 
 const STATUSES = ['all', 'running', 'success', 'warning', 'error'] as const;
+export type RunStatusFilter = Exclude<(typeof STATUSES)[number], 'all'>;
 const MECHANISMS = [
   ['', 'Any kind'],
   ['incremental', 'Incremental'],
@@ -21,10 +22,21 @@ const MECHANISMS = [
   ['purge', 'Purge'],
 ] as const;
 
-export function RunsView({ openRunId, onOpenRun, onCloseRun }: { openRunId: number | null; onOpenRun: (id: number) => void; onCloseRun: () => void }) {
+export function RunsView({
+  openRunId,
+  initialStatus,
+  onOpenRun,
+  onCloseRun,
+}: {
+  openRunId: number | null;
+  /** The status filter a deep link (#/reports/error) opens with. */
+  initialStatus?: RunStatusFilter;
+  onOpenRun: (id: number) => void;
+  onCloseRun: () => void;
+}) {
   const { overview } = useConsole();
   const sources = useResource(api.sources, []);
-  const [status, setStatus] = useState<(typeof STATUSES)[number]>('all');
+  const [status, setStatus] = useState<(typeof STATUSES)[number]>(initialStatus ?? 'all');
   const [source, setSource] = useState('');
   const [mechanism, setMechanism] = useState('');
   const [pageSize, setPageSize] = useState(50);

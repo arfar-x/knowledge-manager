@@ -132,7 +132,20 @@ export function OverviewView({ onNavigate }: { onNavigate: (name: string, param?
           tone="bg-emerald-500/10 text-emerald-400"
           foot={
             <>
-              {data.runs_24h.runs} runs · {data.runs_24h.failed} failed · {data.runs_24h.warned} with warnings
+              {data.runs_24h.runs} runs ·{' '}
+              {data.runs_24h.failed > 0 ? (
+                <button
+                  type="button"
+                  className="font-medium text-amber-400 hover:text-amber-300"
+                  title="Show the failed runs in Reports"
+                  onClick={() => onNavigate('reports', 'error')}
+                >
+                  {data.runs_24h.failed} failed
+                </button>
+              ) : (
+                <>{data.runs_24h.failed} failed</>
+              )}{' '}
+              · {data.runs_24h.warned} with warnings
             </>
           }
         >

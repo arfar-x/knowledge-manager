@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { ConsoleProvider } from '../src/components/ConsoleContext';
-import { RunsView } from '../src/features/runs/RunsView';
+import { RunsView, type RunStatusFilter } from '../src/features/runs/RunsView';
 import { consoleRoutes, mockFetch, runFixture, sourceFixture } from './helpers';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -17,12 +17,17 @@ const routes = (over: Record<string, { status?: number; body?: unknown }> = {}) 
     ...over,
   });
 
-function view(props: { openRunId?: number | null } = {}) {
+function view(props: { openRunId?: number | null; initialStatus?: RunStatusFilter } = {}) {
   const onOpenRun = vi.fn();
   const onCloseRun = vi.fn();
   render(
     <ConsoleProvider>
-      <RunsView openRunId={props.openRunId ?? null} onOpenRun={onOpenRun} onCloseRun={onCloseRun} />
+      <RunsView
+        openRunId={props.openRunId ?? null}
+        initialStatus={props.initialStatus}
+        onOpenRun={onOpenRun}
+        onCloseRun={onCloseRun}
+      />
     </ConsoleProvider>,
   );
   return { onOpenRun, onCloseRun };
@@ -69,6 +74,15 @@ describe('RunsView', () => {
     await screen.findByText('#7');
     await userEvent.click(screen.getByRole('button', { name: 'error' }));
     await waitFor(() => expect(calls.some((c) => c.path.includes('status=error'))).toBe(true));
+  });
+
+  it('opens with the status filter a deep link asks for', async () => {
+    const { calls } = mockFetch(routes({ 'GET /api/runs': { body: { runs: [runFixture({ id: 7, status: 'error' })], next_before: null } } }));
+    view({ initialStatus: 'error' });
+    await screen.findByText('#7');
+    // The first fetch already carries the filter -- no click needed.
+    expect(calls.some((c) => c.path.includes('status=error'))).toBe(true);
+    expect(screen.getByRole('button', { name: 'error' })).toHaveClass('bg-indigo-600');
   });
 
   it('filters by source and by mechanism', async () => {

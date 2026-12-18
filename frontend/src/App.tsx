@@ -11,7 +11,7 @@ import { FormsView } from './features/forms/FormsView';
 import { GraphView } from './features/graph/GraphView';
 import { IssuesView } from './features/issues/IssuesView';
 import { OverviewView } from './features/overview/OverviewView';
-import { RunsView } from './features/runs/RunsView';
+import { RunsView, type RunStatusFilter } from './features/runs/RunsView';
 import { SchedulesView } from './features/schedules/SchedulesView';
 import { SearchView } from './features/search/SearchView';
 import { SourcesView } from './features/sources/SourcesView';
@@ -19,6 +19,9 @@ import { TriggerSyncModal } from './features/sync/TriggerSyncModal';
 import { useRoute } from './lib/route';
 
 type Auth = 'checking' | 'out' | 'in';
+
+/** The status filter a `#/reports/<status>` deep link can open with. */
+const RUN_STATUSES: readonly RunStatusFilter[] = ['running', 'success', 'warning', 'error'];
 
 export default function App() {
   const [auth, setAuth] = useState<Auth>('checking');
@@ -53,6 +56,8 @@ function Shell({ onLogout }: { onLogout: () => void }) {
   const known = NAV.some((n) => n.id === route.name);
   const current = known ? route.name : 'overview';
   const runId = route.name === 'reports' && route.param && /^\d+$/.test(route.param) ? Number(route.param) : null;
+  // A non-numeric param on the reports route is a status filter, not a run id.
+  const runStatus = route.name === 'reports' ? RUN_STATUSES.find((s) => s === route.param) : undefined;
 
   const openRun = useCallback((id: number) => navigate('reports', id), [navigate]);
 
@@ -64,7 +69,9 @@ function Shell({ onLogout }: { onLogout: () => void }) {
         {current === 'sources' && <SourcesView onNavigate={navigate} focusId={route.param} />}
         {current === 'forms' && <FormsView param={route.param} onNavigate={navigate} />}
         {current === 'schedules' && <SchedulesView onNavigate={navigate} />}
-        {current === 'reports' && <RunsView openRunId={runId} onOpenRun={openRun} onCloseRun={() => navigate('reports')} />}
+        {current === 'reports' && (
+          <RunsView openRunId={runId} initialStatus={runStatus} onOpenRun={openRun} onCloseRun={() => navigate('reports')} />
+        )}
         {current === 'search' && <SearchView />}
         {current === 'graph' && <GraphView param={route.param} onNavigate={navigate} />}
         {current === 'issues' && <IssuesView onOpenRun={openRun} onWriteRecord={(query) => navigate('forms', `new:${query}`)} />}
