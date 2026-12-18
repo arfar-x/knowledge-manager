@@ -212,23 +212,23 @@ conditions surfacing. Covers FR-ANS-03, FR-ANS-02 → `done` (SC-007 full).
 
 ### Tests first
 
-- [ ] T036 [P] [US4] Trace tests: an event raised in one team's service,
+- [x] T036 [P] [US4] Trace tests: an event raised in one team's service,
   consumed via a topic by another team's backend, produced onward — the
   trace returns the ordered path with evidence per hop, teams attached;
   nothing computed by a model at question time (no summarizer/extractor
   call observed); a chain stopping at a visibility boundary reads as ended,
   the invisible remainder never appears —
   `tests/application/test_trace.py`
-- [ ] T037 [US4] Impact-with-conditions test: stored conditions and edge
+- [x] T037 [US4] Impact-with-conditions test: stored conditions and edge
   cases surface along the walk (closes FR-ANS-02's last obligation) —
   extends `tests/application/test_impact.py`
 
 ### Implementation
 
-- [ ] T038 [US4] Trace use case + MCP tool `kb_trace` per
+- [x] T038 [US4] Trace use case + MCP tool `kb_trace` per
   contracts/mcp-tools.md — `src/kb/application/use_cases/`,
   `src/kb/adapters/inbound/mcp_server.py` (FR-ANS-03)
-- [ ] T039 [US4] Flip: FR-ANS-03 to `done`; FR-ANS-02 `partial` → `done`
+- [x] T039 [US4] Flip: FR-ANS-03 to `done`; FR-ANS-02 `partial` → `done`
 
 **Checkpoint**: all three acceptance questions answerable from stored data.
 

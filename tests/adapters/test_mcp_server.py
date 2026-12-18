@@ -19,6 +19,7 @@ from kb.application.use_cases.get_entry import GetEntry
 from kb.application.use_cases.impact import ImpactWalk
 from kb.application.use_cases.related_context import RelatedContext
 from kb.application.use_cases.search_catalog import SearchCatalog
+from kb.application.use_cases.trace import TraceWalk
 from kb.domain.code_graph import CodeEdge, CodeNode, Confidence, Evidence
 from kb.domain.entry import Entry, EntryType, Location
 from kb.domain.graph import Chunk, Edge
@@ -56,6 +57,7 @@ class StubContainer:
         self.related = RelatedContext(store, self.graph)
         self.code_graph = FakeCodeGraphStore(store)
         self.impact = ImpactWalk(self.code_graph, entries=store)
+        self.trace = TraceWalk(self.code_graph, entries=store)
 
 
 @pytest.fixture()
@@ -80,10 +82,10 @@ def test_exactly_the_read_only_tools_are_exposed(tools):
     # Covers: FR-MCP-01, FR-ANS-06
     # Anything that writes belongs to the operator CLI, not to a model. The
     # graph tools amend capability 003's "exactly two" (D-6, recorded in
-    # specs/003-front-doors/spec.md in the same change); `kb_impact` joins
-    # the same way in capability 010.
+    # specs/003-front-doors/spec.md in the same change); `kb_impact` and
+    # `kb_trace` join the same way in capability 010's phases.
     assert set(tools) == {
-        "kb_search", "kb_get", "kb_entity", "kb_related", "kb_impact",
+        "kb_search", "kb_get", "kb_entity", "kb_related", "kb_impact", "kb_trace",
     }
 
 
@@ -384,3 +386,81 @@ def test_kb_impact_reads_not_found_without_revealing():
     assert payload["error"]["type"] == "not_found"
     # The payload names nothing -- not even the query it was asked with.
     assert "/v1/secrets" not in str(payload)
+
+
+def test_the_trace_tool_schema_tells_a_model_how_to_call_it(tools):
+    # Covers: FR-MCP-02
+    trace = tools["kb_trace"]
+    assert set(trace.parameters["properties"]) == {"start", "direction"}
+    assert trace.parameters["required"] == ["start"]
+    # The description carries what the docstring cannot: what the answer is,
+    # and what a stopped chain means.
+    assert "trace" in trace.description
+    assert "boundary" in trace.description
+
+
+def test_kb_trace_answers_what_happens_with_the_paths_evidence():
+    # Covers: FR-ANS-03, FR-ANS-06
+    store = FakeEntryStore()
+    for source, project, team in (
+        ("svc-a", "org/a", "platform"), ("svc-b", "org/b", "payments"),
+    ):
+        store.upsert(
+            Entry(
+                id=entry_id_for(source, project),
+                type=EntryType.SYSTEM,
+                title={"en": project},
+                location=Location(
+                    kind="gitlab", ref={"project": project},
+                    url=f"https://git.example.com/{project}",
+                ),
+                source_id=source,
+                owner_team=team,
+            )
+        )
+    container = StubContainer(store)
+    ev = Evidence(file="relay.py", line=8, blob="c" * 40)
+    event = CodeNode(
+        source_id="svc-a", project_path="org/a", node_key="order.created",
+        kind="event", label="order.created", evidence=ev,
+    )
+    topic = CodeNode(
+        source_id="svc-b", project_path="org/b", node_key="orders",
+        kind="topic", label="orders", evidence=ev,
+    )
+    container.code_graph.nodes.extend([event, topic])
+    container.code_graph.edges.append(
+        CodeEdge(
+            source_id="svc-a", project_path="org/a", relation="relays",
+            from_key="order.created", to_source_id="svc-b", to_project_path="org/b",
+            to_key="orders", confidence=Confidence.EXTRACTED, evidence=ev,
+        )
+    )
+    app = build_app(container)
+
+    payload = call(app, "kb_trace", start="order.created")
+    assert payload["status"] == "ok"
+    assert payload["direction"] == "downstream"
+    (hop,) = payload["hops"]
+    assert hop["node_key"] == "orders"
+    assert hop["level"] == 1
+    assert hop["relation"] == "relays"
+    assert hop["evidence"]["line"] == 8
+    assert hop["owner_team"] == "payments"
+    assert payload["truncated"] is False
+    # Read-only: the trace wrote nothing to the catalog.
+    assert store.upserts == 2
+
+
+def test_kb_trace_reads_not_found_without_revealing():
+    # Covers: FR-ANS-04
+    app = build_app(StubContainer(FakeEntryStore()))
+    payload = call(app, "kb_trace", start="order.secrets")
+    assert payload["error"]["type"] == "not_found"
+    assert "order.secrets" not in str(payload)
+
+
+def test_a_bad_direction_is_reported_not_raised(app):
+    # Covers: FR-MCP-03
+    payload = call(app, "kb_trace", start="order.created", direction="sideways")
+    assert payload["error"]["type"] == "bad_argument"

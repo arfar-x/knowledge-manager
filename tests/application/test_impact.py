@@ -20,6 +20,7 @@ from kb.domain.code_graph import (
     Confidence,
     ContractGrade,
     Evidence,
+    FactDraft,
 )
 from kb.domain.entry import Entry, EntryType, Location
 from kb.domain.identity import entry_id_for
@@ -210,6 +211,67 @@ def test_results_group_per_project_with_the_system_entry_and_its_team():
     # A project the catalog holds no team for simply has none -- not an error.
     assert groups[("closed", "org/b")].owner_team is None
     # The conditions field exists from day one and is empty until facts do.
+    assert result.conditions == ()
+
+
+def test_stored_conditions_surface_along_the_walk():
+    # Covers: FR-ANS-02
+    # A live fact's conditions ride with the walked node they attach to: the
+    # answer says where the condition lives, not just that one exists.
+    target = cn("open", "org/open", "endpoint", kind="endpoint", label="/v1/things")
+    handler = cn("open", "org/open", "handler")
+    entries, store = seeded(
+        target, handler, edges=[ce(handler, target)]
+    )
+    store.upsert_facts(
+        [
+            FactDraft(
+                kind="serves", subject="handler", object="/v1/things",
+                grade=ContractGrade.EXPLICIT, confidence=1.0, repos=("open",),
+                evidence=ev(), evidence_at="c" * 40,
+                conditions=("only in the EU region", "rate-limited to 100/s"),
+            )
+        ]
+    )
+
+    result = walk(entries, store).execute("/v1/things", caller=Caller.anonymous())
+
+    assert [(c.node_key, c.kind, c.conditions) for c in result.conditions] == [
+        ("handler", "serves", ("only in the EU region", "rate-limited to 100/s"))
+    ]
+    # The payload carries them too -- the tool's answer, not just the model.
+    payload = result.tool_payload()
+    assert payload["conditions"] == [
+        {
+            "node_key": "handler", "kind": "serves", "subject": "handler",
+            "object": "/v1/things",
+            "conditions": ["only in the EU region", "rate-limited to 100/s"],
+        }
+    ]
+
+
+def test_an_unjudged_inferred_fact_surfaces_no_conditions():
+    # Covers: FR-ANS-02, FR-FCT-02
+    # A doubtful fact is still waiting in the review queue: it is not live,
+    # so its conditions never reach an answer.
+    target = cn("open", "org/open", "endpoint", kind="endpoint", label="/v1/things")
+    handler = cn("open", "org/open", "handler")
+    entries, store = seeded(
+        target, handler, edges=[ce(handler, target)]
+    )
+    store.upsert_facts(
+        [
+            FactDraft(
+                kind="serves", subject="handler", object="/v1/things",
+                grade=ContractGrade.INFERRED, confidence=0.4, repos=("open",),
+                evidence=ev(), evidence_at="c" * 40,
+                conditions=("maybe",),
+            )
+        ]
+    )
+
+    result = walk(entries, store).execute("/v1/things", caller=Caller.anonymous())
+
     assert result.conditions == ()
 
 

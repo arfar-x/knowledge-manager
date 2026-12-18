@@ -5,7 +5,8 @@ alone -- no model, no review loop (FR-ANS-01). The walk climbs from
 the resolved target(s) outward through consumer edges, bounded twice over
 (plan P-7): a depth cap and a result cap, module constants that the caller's
 own arguments may only lower. Every hop carries the connecting edge's relation
-and evidence, so an answer names where each consumption lives.
+and evidence, so an answer names where each consumption lives. Live facts'
+conditions ride the walked nodes they attach to (FR-ANS-02).
 
 Visibility holds at every hop: the store filters inside its queries, and an
 invisible row reads not there, never denied (FR-ANS-04) -- which makes an
@@ -245,7 +246,47 @@ class ImpactWalk:
             truncated=truncated,
             depth_cap=depth_cap,
             result_cap=result_cap,
+            conditions=self._conditions(targets, hops, caller=caller, limit=result_cap),
         )
+
+    def _conditions(
+        self,
+        targets: tuple[CodeNode, ...],
+        hops: list[ImpactHop],
+        *,
+        caller: Caller,
+        limit: int,
+    ) -> tuple[Condition, ...]:
+        """Live facts' conditions, surfaced beside the walked node each one
+        names (FR-ANS-02). One bounded read for the whole answer; a fact
+        with no conditions says nothing, so it is skipped."""
+        walked: dict[str, CodeNode] = {}
+        for node in [*targets, *(h.node for h in hops)]:
+            walked[node.node_key] = node
+            walked[node.label] = node
+        facts = self._store.live_facts_for(
+            [*targets, *(h.node for h in hops)], caller=caller, limit=limit
+        )
+        out: list[Condition] = []
+        for fact in facts:
+            if not fact.conditions:
+                continue
+            node = next(
+                (walked[name] for name in (fact.subject, fact.object) if name in walked),
+                None,
+            )
+            if node is None:
+                continue
+            out.append(
+                Condition(
+                    node_key=node.node_key,
+                    kind=fact.kind,
+                    subject=fact.subject,
+                    object=fact.object,
+                    conditions=fact.conditions,
+                )
+            )
+        return tuple(out)
 
     def _owner_team(self, source_id: str, project_path: str) -> str | None:
         """The catalog's own record of who owns the project -- `Entry`'s

@@ -16,6 +16,7 @@ from kb.application.ports.summarizer import SummaryDraft
 from kb.application.use_cases.entity_hub import EntityHub
 from kb.application.use_cases.get_entry import GetEntry
 from kb.application.use_cases.impact import ImpactWalk
+from kb.application.use_cases.trace import TraceWalk
 from kb.application.use_cases.reconcile_document import ReconcileDocument
 from kb.application.use_cases.related_context import RelatedContext
 from kb.application.use_cases.search_catalog import SearchCatalog
@@ -72,6 +73,9 @@ class Container:
     #: `kb_impact`: the bounded walk over the code layer, answering "what
     #: breaks if I change this?" from stored data alone.
     impact: Any = None
+    #: `kb_trace`: the flow and event-trace answer over the same layer --
+    #: deterministic assembly, no model at question time (FR-ANS-03).
+    trace: Any = None
     #: The semantic pass (spec 010, US3): infers facts at sync time on the
     #: model endpoint. None when no endpoint is configured -- then the
     #: review queue simply stays empty and nothing degrades.
@@ -149,6 +153,7 @@ def build(settings: Settings | None = None) -> Container:
         forms=PostgresFormRecords(store.connection),
         code_graph=code_graph,
         impact=ImpactWalk(code_graph, entries=store),
+        trace=TraceWalk(code_graph, entries=store),
         fact_pipeline=build_fact_pipeline(settings),
         _closers=[beat_connection.close],
     )

@@ -47,11 +47,12 @@ catalogued only in that language, so a question that reaches the catalog in
 another one finds nothing; the rankings of both are combined.
 
 The graph tools may be the first call: `kb_entity` answers "what is X?" from
-stored data, `kb_related` returns one entry's typed relations, and `kb_impact`
+stored data, `kb_related` returns one entry's typed relations, `kb_impact`
 answers "what breaks if I change this?" -- the code graph's blast radius of a
-route, endpoint or symbol. Each hop of the walk carries its evidence. The
-doors are independent -- a graph miss never requires a search, and a search
-never requires a graph call.
+route, endpoint or symbol -- and `kb_trace` answers "what happens when X?" --
+one event or path through services, topics and teams. Each hop of either walk
+carries its evidence. The doors are independent -- a graph miss never requires
+a search, and a search never requires a graph call.
 """
 
 
@@ -130,6 +131,22 @@ pointing at the real code, not live truth: follow the evidence or `kb_get`
 the project's entry before relying on a hop. A target matching nothing, or
 nothing you can see, reads not_found.
 """
+
+TRACE_DESCRIPTION = """\
+What happens when X: one event, topic or path traced through services,
+topics and teams, from stored data alone.
+
+`direction` defaults to `downstream` (what consumes or relays it onward);
+pass `upstream` to climb to what produces or raises it. Returns an ordered
+chain of hops -- each a node with its owning project and team, the relation
+that connects it, the evidence of every hop, and the live facts naming it
+with their conditions. A chain crossing a visibility boundary stops there:
+a stopped chain means the trace reached its end -- or a boundary it cannot
+show. Each hop is stored evidence, not live truth: follow it or `kb_get`
+the project's entry before relying on it. A start matching nothing, or
+nothing you can see, reads not_found.
+"""
+
 
 #: Decides who a request speaks for. Called once per tool call, and must not
 #: raise -- anything it cannot decide is `Caller.anonymous()`.
@@ -337,6 +354,34 @@ def build_app(
             )
         except Exception as exc:  # database down, connection dropped, ...
             logger.exception("kb_impact failed")
+            return {"error": {"type": "catalog_unavailable", "message": str(exc).strip()}}
+        return answers.tool_payload()
+
+    @app.tool(description=TRACE_DESCRIPTION)
+    def kb_trace(start: str, direction: str | None = None) -> dict[str, Any]:
+        """What happens when one event, topic or path fires: the trace through
+        services, topics and teams.
+
+        Args:
+            start: An event name, a topic, or a route path -- the point the
+                asker asks from.
+            direction: `downstream` (default: what consumes or relays it
+                onward) or `upstream` (what produces or raises it).
+
+        Returns the ordered chain of hops -- each with its owning project and
+        team, the relation and the evidence that connect it, and the live
+        facts naming it. A chain crossing a visibility boundary stops there.
+        Each hop is stored evidence, not live truth. A not-found result means
+        nothing matches, or nothing the caller can see.
+        """
+        try:
+            answers = container.trace.execute(
+                start, caller=caller(), direction=direction or "downstream"
+            )
+        except ValueError as exc:  # the direction is not a direction
+            return {"error": {"type": "bad_argument", "message": str(exc)}}
+        except Exception as exc:  # database down, connection dropped, ...
+            logger.exception("kb_trace failed")
             return {"error": {"type": "catalog_unavailable", "message": str(exc).strip()}}
         return answers.tool_payload()
 

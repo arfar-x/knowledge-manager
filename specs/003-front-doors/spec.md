@@ -159,7 +159,7 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered.
 
 | id | Requirement | Status |
 |---|---|---|
-| FR-MCP-01 | The MCP server MUST expose exactly the tools `kb_search`, `kb_get`, `kb_entity` and `kb_related`, all read-only. (Amended by capability 009, D-6: the two graph tools join the original pair in the change that adds them; capability 010 adds `kb_impact` the same way; nothing a model can call writes.) | done |
+| FR-MCP-01 | The MCP server MUST expose exactly the tools `kb_search`, `kb_get`, `kb_entity` and `kb_related`, all read-only. (Amended by capability 009, D-6: the two graph tools join the original pair in the change that adds them; capability 010 adds `kb_impact` and `kb_trace` the same way; nothing a model can call writes.) | done |
 | FR-MCP-02 | Each tool's schema MUST describe its arguments well enough for a model to call it correctly without reading the spec, and `kb_search` MUST accept several query strings in one call. | done |
 | FR-MCP-03 | A tool MUST return a structured error rather than raising when the catalog is unreachable, so an agent can say so and carry on instead of failing the turn. | done |
 | FR-MCP-04 | The server MUST NOT accept per-user variables or credentials beyond the bearer token FR-AUTH verifies: the catalog is shared, and there is nothing user-specific for a caller to supply. Who is asking is decided by a replaceable function handed to the server (FR-VIS-10) from the verified token, not by anything else in a request this server reads itself. | done |

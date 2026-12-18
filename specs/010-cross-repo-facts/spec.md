@@ -235,8 +235,8 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered. Statuses:
 | id | Requirement | Status |
 |---|---|---|
 | FR-ANS-01 | An impact question MUST be answered as a transitive walk: direct consumers first, each with evidence, then transitive consumers — the full blast radius — with direct and transitive hops marked. | done |
-| FR-ANS-02 | An impact answer MUST group results per project, attach owning teams from catalog data, and surface stored conditions and edge cases along the walk. | partial |
-| FR-ANS-03 | Flow and event-trace questions MUST be answered by deterministic assembly over facts, code-graph edges and catalog documents — no model call at question time. | planned |
+| FR-ANS-02 | An impact answer MUST group results per project, attach owning teams from catalog data, and surface stored conditions and edge cases along the walk. | done |
+| FR-ANS-03 | Flow and event-trace questions MUST be answered by deterministic assembly over facts, code-graph edges and catalog documents — no model call at question time. | done |
 | FR-ANS-04 | Every hop of every walk MUST pass the visibility filter: rows the caller cannot see MUST NOT appear, directly or transitively, and an answer with nothing visible MUST read as not-found, indistinguishable from a nonexistent target. | done |
 | FR-ANS-05 | Walks MUST be bounded — a depth cap and a result cap — and cycles MUST terminate; a dense graph MUST NOT be able to stall the database with unbounded exploration. | done |
 | FR-ANS-06 | Answer tools MUST be read-only front doors; nothing they expose MAY write the catalog, the code graph or the decision store (the nothing-a-model-can-call-writes rule). | done |
