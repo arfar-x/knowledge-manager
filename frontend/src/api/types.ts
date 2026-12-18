@@ -8,6 +8,13 @@ export type RequestStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelle
 export type SyncMode = 'incremental' | 'full';
 export type SourceKind = 'confluence' | 'jira' | 'gitlab';
 
+/** How far a run has got: its own `#` log lines against a known total
+ * (FR-ADM-23, FR-ADM-26). `total: null` means no total is known -- no bar. */
+export interface RunProgress {
+  done: number;
+  total: number | null;
+}
+
 export interface RunSummary {
   id: number;
   source_id: string;
@@ -31,6 +38,8 @@ export interface RunSummary {
   content_purged: number;
   rejected_count: number;
   error: string | null;
+  /** Only while the run is in progress; null for a finished run. */
+  progress?: RunProgress | null;
 }
 
 export interface RunDetail extends RunSummary {
@@ -40,7 +49,7 @@ export interface RunDetail extends RunSummary {
 
 export interface RunLines {
   lines: string[];
-  progress: { done: number; total: number | null };
+  progress: RunProgress;
 }
 
 export interface SchedulerView {
@@ -205,6 +214,8 @@ export interface SyncRequestView {
   run_ids: number[];
   error: string | null;
   position: number | null;
+  /** The progress of the run this request carries, while it is running. */
+  progress?: RunProgress | null;
 }
 
 export interface Gap {

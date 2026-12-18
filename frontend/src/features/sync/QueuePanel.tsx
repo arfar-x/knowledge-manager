@@ -3,6 +3,7 @@ import { ListOrdered, X } from 'lucide-react';
 import { api } from '../../api/api';
 import type { RequestStatus, SyncRequestView } from '../../api/types';
 import { Badge } from '../../components/ui/Badge';
+import { ProgressBar } from '../../components/ui/ProgressBar';
 import { card, sectionTitle } from '../../components/ui/styles';
 import { useToast } from '../../components/ui/Toast';
 import { useResource } from '../../lib/useResource';
@@ -40,18 +41,27 @@ export function QueuePanel() {
       {list.length ? (
         <ul className="space-y-2">
           {list.map((request) => (
-            <li key={request.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-950/60 p-2.5 text-xs">
-              <span className="text-slate-200">{describeRequest(request)}</span>
-              <span className="flex shrink-0 items-center gap-2">
-                {request.status === 'queued' ? (
-                  <Badge tone="slate">#{request.position} in line</Badge>
-                ) : (
-                  <Badge tone="blue">running</Badge>
-                )}
-                <button type="button" onClick={() => cancel(request.id)} className="text-slate-500 hover:text-rose-400" aria-label={`Cancel request ${request.id}`} title="Stop this request">
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </span>
+            <li key={request.id} className="rounded-lg bg-slate-950/60 p-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-200">{describeRequest(request)}</span>
+                <span className="flex shrink-0 items-center gap-2">
+                  {request.status === 'queued' ? (
+                    <Badge tone="slate">#{request.position} in line</Badge>
+                  ) : (
+                    <Badge tone="blue">running</Badge>
+                  )}
+                  <button type="button" onClick={() => cancel(request.id)} className="text-slate-500 hover:text-rose-400" aria-label={`Cancel request ${request.id}`} title="Stop this request">
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              </div>
+              {request.progress?.total ? (
+                // How far the run this request carries has got (FR-ADM-26);
+                // a request with no known total shows no bar.
+                <div className="mt-2">
+                  <ProgressBar done={request.progress.done} total={request.progress.total} />
+                </div>
+              ) : null}
             </li>
           ))}
         </ul>

@@ -101,6 +101,29 @@ describe('RunsView', () => {
     expect(await screen.findByText('No run matches.')).toBeInTheDocument();
   });
 
+  it('draws a progress bar for a running run with a known total, and none without', async () => {
+    // Covers: FR-ADM-26
+    mockFetch(
+      routes({
+        'GET /api/runs': {
+          body: {
+            runs: [
+              runFixture({ id: 8, status: 'running', progress: { done: 30, total: 60 } }),
+              runFixture({ id: 9, status: 'running' }),
+            ],
+            next_before: null,
+          },
+        },
+      }),
+    );
+    view();
+    await screen.findByText('#8');
+    const bars = screen.getAllByRole('progressbar');
+    expect(bars).toHaveLength(1);
+    expect(bars[0]).toHaveAttribute('aria-valuenow', '50');
+    expect(screen.getByText('50% · 30/60')).toBeInTheDocument();
+  });
+
   it('shows the open run in a detail modal, with its rejected pages', async () => {
     mockFetch(routes());
     const { onCloseRun } = view({ openRunId: 7 });

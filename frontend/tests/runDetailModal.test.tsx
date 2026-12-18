@@ -55,7 +55,7 @@ describe('RunDetailModal logs', () => {
 
     expect(await screen.findByText('start: full_scrape of confluence-lifeweb')).toBeInTheDocument();
     expect(screen.getByText('#2 -- another page')).toBeInTheDocument();
-    expect(screen.getByText(/progress: 2 of ~5 · ~3 left/)).toBeInTheDocument();
+    expect(screen.getByText(/40% · 2\/5/)).toBeInTheDocument();
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40');
   });
 

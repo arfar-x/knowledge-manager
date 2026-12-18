@@ -484,6 +484,42 @@ def test_the_progress_total_prefers_the_runs_own_estimate(client, world):
     )
 
 
+def test_the_reports_list_carries_a_running_runs_progress(client, world):
+    # Covers: FR-ADM-26
+    estimated = world.runs.start_run(
+        source_id="wiki", mechanism="full_scrape", started_at=NOW, docs_total=10
+    )
+    world.runs.append_lines(estimated, ["start: full_scrape of wiki", "#1 -- a page", "#2 -- another"])
+    plain = world.runs.start_run(source_id="jira", mechanism="incremental", started_at=NOW)
+    finished(world, source="jira", mechanism="incremental", seen=8, at=NOW - timedelta(minutes=5))
+
+    rows = {row["id"]: row for row in client.get("/api/runs").json()["runs"]}
+    assert rows[estimated]["progress"] == {"done": 2, "total": 10}
+    assert rows[plain]["progress"] == {"done": 0, "total": None}, "no total is a valid answer"
+    done_id = next(r.id for r in world.runs.runs if r.status is not RunStatus.RUNNING)
+    assert rows[done_id]["progress"] is None, "a finished run needs no bar"
+
+
+def test_a_running_request_shows_the_progress_of_the_run_it_carries(client, world):
+    # Covers: FR-ADM-26
+    request_id = world.queue.enqueue(SyncRequest(source_id="wiki", mode="full"), at=NOW)
+    world.queue.claim_next(at=NOW)
+    stale = world.runs.start_run(
+        source_id="wiki", mechanism="incremental", started_at=NOW - timedelta(hours=1)
+    )
+    carried = world.runs.start_run(
+        source_id="wiki", mechanism="full_scrape", started_at=NOW, docs_total=6
+    )
+    world.runs.append_lines(carried, ["#1 -- a", "#2 -- b", "#3 -- c"])
+    queued = world.queue.enqueue(SyncRequest(source_id="jira"), at=NOW)
+
+    rows = {row["id"]: row for row in client.get("/api/sync/requests").json()["requests"]}
+    assert rows[request_id]["progress"] == {"done": 3, "total": 6}, (
+        "the run the request carries, not one that was already running before it was claimed"
+    )
+    assert rows[queued]["progress"] is None, "a queued request carries no run yet"
+
+
 def test_the_schedule_lists_every_mechanism_with_its_last_result(client, world):
     # Covers: FR-ADM-07
     finished(world, created=1, at=NOW - timedelta(minutes=5))

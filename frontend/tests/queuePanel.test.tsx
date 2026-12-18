@@ -62,4 +62,25 @@ describe('QueuePanel', () => {
     await userEvent.click(screen.getByLabelText('Cancel request 6'));
     await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/sync/requests/6')).toBe(true));
   });
+
+  it('draws a progress bar for the run a request carries', async () => {
+    // Covers: FR-ADM-26
+    mockFetch(
+      consoleRoutes({
+        'GET /api/sync/requests': {
+          body: {
+            requests: [
+              request({ status: 'running', position: null, progress: { done: 2, total: 8 } }),
+              request({ id: 6, source_id: 'jira', status: 'queued' }),
+            ],
+          },
+        },
+      }),
+    );
+    render(<ToastProvider><QueuePanel /></ToastProvider>);
+    expect(await screen.findByText('Sync wiki (incremental)')).toBeInTheDocument();
+    const bars = screen.getAllByRole('progressbar');
+    expect(bars).toHaveLength(1);
+    expect(bars[0]).toHaveAttribute('aria-valuenow', '25');
+  });
 });

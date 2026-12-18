@@ -7,6 +7,7 @@ import { useConsole } from '../../components/ConsoleContext';
 import { Badge, StatusBadge, TriggerBadge } from '../../components/ui/Badge';
 import { Empty, Loading, LoadError, Page } from '../../components/ui/Page';
 import { Pagination } from '../../components/ui/Pagination';
+import { ProgressBar, percent } from '../../components/ui/ProgressBar';
 import { button, card, input } from '../../components/ui/styles';
 import { downloadJson, formatDateTime, formatDuration } from '../../lib/format';
 import { useResource } from '../../lib/useResource';
@@ -162,6 +163,16 @@ export function RunsView({
                     <td className="px-4 py-3.5">
                       <StatusBadge status={run.status} />
                       {run.rejected_count ? <span className="ml-2 text-[11px] text-amber-300">{run.rejected_count} rejected</span> : null}
+                      {run.progress?.total ? (
+                        // The bar while the run works (FR-ADM-26); a row with
+                        // no known total shows none, like everywhere else.
+                        <div className="mt-1.5 w-28">
+                          <ProgressBar done={run.progress.done} total={run.progress.total} />
+                          <span className="mt-0.5 block font-mono text-[10px] text-slate-500">
+                            {percent(run.progress.done, run.progress.total)}% · {run.progress.done}/{run.progress.total}
+                          </span>
+                        </div>
+                      ) : null}
                     </td>
                     <td className="px-4 py-3.5 font-mono text-[11px]">
                       <span className="text-emerald-400">+{run.created}</span> <span className="text-indigo-400">~{run.updated}</span>{' '}

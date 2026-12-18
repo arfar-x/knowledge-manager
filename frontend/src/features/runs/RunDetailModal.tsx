@@ -6,6 +6,7 @@ import { api } from '../../api/api';
 import { Badge, StatusBadge, TriggerBadge } from '../../components/ui/Badge';
 import { ErrorNotice } from '../../components/ui/ConfirmDialog';
 import { Modal } from '../../components/ui/Modal';
+import { ProgressBar, percent } from '../../components/ui/ProgressBar';
 import { button } from '../../components/ui/styles';
 import { downloadJson, formatDateTime, formatDuration, relativeTime } from '../../lib/format';
 import { useResource } from '../../lib/useResource';
@@ -29,7 +30,6 @@ export function RunDetailModal({ runId, now, onClose }: { runId: number; now?: s
   // total or the last completed full run's count. Without one there is
   // nothing honest to draw, and the text below says so.
   const progress = lines.data?.progress;
-  const pct = progress?.total ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
 
   return (
     <Modal
@@ -117,21 +117,13 @@ export function RunDetailModal({ runId, now, onClose }: { runId: number; now?: s
               lines.data.lines.length ? (
                 <>
                   {progress?.total ? (
-                    <div
-                      className="mb-1.5 h-1.5 overflow-hidden rounded-full bg-slate-800"
-                      role="progressbar"
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={pct}
-                    >
-                      <div className="h-full rounded-full bg-indigo-500" style={{ width: `${pct}%` }} />
-                    </div>
+                    <ProgressBar done={progress.done} total={progress.total} className="mb-1.5" />
                   ) : null}
                   <p className="mb-1.5 font-mono text-[11px] text-slate-400">
                     {lines.data.progress.total ? (
                       <>
-                        progress: {lines.data.progress.done} of ~{lines.data.progress.total} · ~
-                        {Math.max(lines.data.progress.total - lines.data.progress.done, 0)} left
+                        {percent(lines.data.progress.done, lines.data.progress.total)}% ·{' '}
+                        {lines.data.progress.done}/{lines.data.progress.total}
                       </>
                     ) : (
                       <>progress: {lines.data.progress.done} documents</>

@@ -36,7 +36,7 @@ from kb.application.ports.clock import Clock
 from kb.application.ports.heartbeat import HeartbeatStore
 from kb.application.ports.source_files import FileNotWritable, SourceChange
 from kb.application.ports.run_log import RunLog
-from kb.application.ports.sync_queue import RequestStatus, SyncQueue
+from kb.application.ports.sync_queue import ALL_SOURCES, RequestStatus, SyncQueue
 from kb.application.use_cases.console_status import assess
 from kb.application.use_cases.draft_summary import NothingToSummarize
 from kb.application.use_cases.edit_sources import Conflict, InvalidChange, NotConfirmed
@@ -545,6 +545,26 @@ def build_app(
             }
         )
 
+    def _progress_of(run) -> dict[str, int | None]:
+        """{done, total} (FR-ADM-23). `done` counts the run's own `#` log
+        lines -- the only progress a run records about itself; `total` is
+        the run's own expected total when its source stated one, else the
+        last completed full run's seen count: an estimate for a run in
+        progress, and the only total a lazy source ever gives."""
+        return {
+            "done": sum(1 for line in services.runs.run_lines(run.id) if line.startswith("#")),
+            "total": (
+                run.docs_total
+                if run.docs_total is not None
+                else services.runs.last_full_seen(run.source_id, excluding_run=run.id)
+            ),
+        }
+
+    def _live_progress(run) -> dict[str, int | None] | None:
+        """`_progress_of` for a run in progress, else None: a finished run
+        needs no bar, and its counts are already in its row (FR-ADM-26)."""
+        return _progress_of(run) if run.status is RunStatus.RUNNING else None
+
     async def runs_list(request: Request) -> Response:
         q = request.query_params
         try:
@@ -562,7 +582,7 @@ def build_app(
         limit = max(1, min(limit, 200))
         return _json(
             {
-                "runs": [views.run_summary(r) for r in found],
+                "runs": [{**views.run_summary(r), "progress": _live_progress(r)} for r in found],
                 "next_before": found[-1].id if len(found) == limit else None,
             }
         )
@@ -578,11 +598,7 @@ def build_app(
         return _json(views.run_detail(run))
 
     async def run_lines(request: Request) -> Response:
-        # The run's own log lines plus how far it has got (FR-ADM-23,
-        # FR-ADM-23). The total is the run's own expected total when its
-        # source stated one, else the last completed full run's seen count:
-        # an estimate for a run in progress, and the only total a lazy source
-        # ever gives.
+        # The run's own log lines plus how far it has got (FR-ADM-23).
         try:
             run_id = int(request.path_params["run_id"])
         except ValueError:
@@ -594,14 +610,7 @@ def build_app(
         return _json(
             {
                 "lines": lines,
-                "progress": {
-                    "done": sum(1 for line in lines if line.startswith("#")),
-                    "total": (
-                        run.docs_total
-                        if run.docs_total is not None
-                        else services.runs.last_full_seen(run.source_id, excluding_run=run_id)
-                    ),
-                },
+                "progress": _progress_of(run),
             }
         )
 
@@ -818,11 +827,35 @@ def build_app(
             raise InvalidRequest("status must be queued, running, done, failed or cancelled") from exc
         found = services.queue.list_requests(statuses=statuses, limit=50)
         waiting = sorted(r.id for r in found if r.status is RequestStatus.QUEUED)
+        # A request the scheduler is serving carries one run at a time (it
+        # walks its targets one by one). Attribute the running runs to it by
+        # when it claimed the request and which source the run belongs to
+        # (FR-ADM-26); a run started before the claim is another's.
+        running = (
+            services.runs.list_runs(statuses=[RunStatus.RUNNING], limit=200)
+            if any(r.status is RequestStatus.RUNNING for r in found)
+            else []
+        )
+
+        def carried_progress(req):
+            if req.status is not RequestStatus.RUNNING:
+                return None
+            candidates = [
+                run
+                for run in running
+                if (req.source_id == ALL_SOURCES or run.source_id == req.source_id)
+                and (req.started_at is None or run.started_at >= req.started_at)
+            ]
+            if not candidates:
+                return None
+            return _progress_of(max(candidates, key=lambda run: run.started_at))
+
         return _json(
             {
                 "requests": [
                     {**r.model_dump(mode="json"),
-                     "position": waiting.index(r.id) + 1 if r.id in waiting else None}
+                     "position": waiting.index(r.id) + 1 if r.id in waiting else None,
+                     "progress": carried_progress(r)}
                     for r in found
                 ]
             }
