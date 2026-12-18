@@ -20,10 +20,19 @@ from kb.application.use_cases.sync_source import SyncSource
 from kb.application.ports.knowledge_source import SourceDocument
 from kb.domain.entry import EntryType, Location
 from kb.domain.graph import Vocabulary
+from kb.domain.code_graph import (
+    CodeMapDraft,
+    CodeNode,
+    CodeNodeDraft,
+    Evidence,
+)
 from kb.application.ports.sync_queue import RequestKind, RequestStatus, SyncRequest
 from kb.domain.runs import INTERRUPTED, RunStatus, Trigger
 from tests.application.fakes import (
     FakeClock,
+    FakeCodeExtractor,
+    FakeCodeGateway,
+    FakeCodeGraphStore,
     FakeEntryStore,
     FakeFormRecords,
     FakeHeartbeats,
@@ -524,6 +533,159 @@ def test_a_requested_dry_run_changes_nothing(wired):
     assert request.status is RequestStatus.DONE
     assert store.entries == {}
     assert container.runs.get_run(request.run_ids[0]).dry_run is True
+
+
+# -- the code layer's indexing pass rides a successful GitLab sync (plan P-3) --
+
+GIT_CONFIG = """
+approved: true
+defaults:
+  mechanisms:
+    incremental:  { enabled: true, every: 15m }
+    full_scrape:  { enabled: false }
+    lazy_refresh: { enabled: false }
+sources:
+  - id: git-src
+    kind: gitlab
+    enabled: true
+    base_url: https://git.example.com
+    extract_code: true
+    projects:
+      - path: org/a
+        ref: main
+"""
+
+
+def git_wired(tmp_path, monkeypatch, *, config: str = GIT_CONFIG, checkpoint: str | None = None):
+    """A scheduler over one GitLab source, with the code layer's adapters
+    swapped for the in-memory fakes."""
+    store, clock = FakeEntryStore(), FakeClock(NOON)
+    container = StubContainer(store, clock)
+    container.code_graph = FakeCodeGraphStore(store)
+    document = SourceDocument(
+        source_id="git-src",
+        external_id="org/a:docs/readme.md",
+        title="Readme",
+        body="# Readme",
+        location=Location(
+            kind="gitlab",
+            ref={"project": "org/a", "path": "docs/readme.md"},
+            url="https://git.example.com/org/a/-/blob/main/docs/readme.md",
+        ),
+        type=EntryType.DOC,
+        version="1",
+    )
+    container.source = FakeKnowledgeSource("git-src", [document], checkpoint=checkpoint)
+    path = tmp_path / "sources.yaml"
+    path.write_text(config, encoding="utf-8")
+
+    gateway = FakeCodeGateway()
+    gateway.heads["org/a"] = "ca1"
+    gateway.archives[("org/a", "ca1")] = b"tar"
+    extractor = FakeCodeExtractor()
+    extractor.drafts["org/a"] = CodeMapDraft(
+        commit="ca1",
+        nodes=(
+            CodeNodeDraft(
+                node_key="main", kind="function", label="main()",
+                evidence=Evidence(file="srv.py", line=1, blob="b" * 40),
+            ),
+        ),
+    )
+
+    monkeypatch.setattr(
+        "kb.adapters.outbound.source_factory.build_source",
+        lambda config, env=None: container.source,
+    )
+    monkeypatch.setattr(
+        "kb.adapters.outbound.source_factory.build_code_gateway",
+        lambda source_config, env=None: gateway,
+    )
+    monkeypatch.setattr(
+        "kb.adapters.outbound.source_factory.build_code_extractor",
+        lambda: extractor,
+    )
+    store.runs = container.runs.runs
+    return container, store, Scheduler(container, sources_file=path), gateway, extractor
+
+
+def test_a_gitlab_sync_with_extraction_on_indexes_the_repositories(tmp_path, monkeypatch):
+    # Covers: FR-CGR-01  (the hook's half: extraction rides the sync, keyed
+    # by the checkpoint's commit) and FR-SYS-01 (the anchor comes out of the
+    # same run).
+    container, store, scheduler, gateway, extractor = git_wired(
+        tmp_path, monkeypatch, checkpoint='{"org/a": "ca1"}'
+    )
+
+    scheduler.tick(NOON)
+
+    # The sync itself ran, and the indexing pass followed it.
+    assert len(store.entries) == 2  # the document, and the repository's anchor
+    # The checkpoint named the head, so the only fetch is the archive it was
+    # extracted from -- `head()` was never asked.
+    assert gateway.fetches == [("org/a", "ca1")]
+    assert extractor.calls == [("org/a", "ca1")]
+    assert container.code_graph.get_map_commit("git-src", "org/a") == "ca1"
+    assert container.code_graph.graph_writes == [("git-src", "org/a")]
+    # The repository is anchored: one system entry, through the funnel.
+    systems = [e for e in store.entries.values() if e.type is EntryType.SYSTEM]
+    assert len(systems) == 1
+    assert systems[0].external_id == "org/a"
+    assert systems[0].location.url == "https://git.example.com/org/a"
+
+
+def test_a_second_sync_at_an_unchanged_commit_does_no_code_work(tmp_path, monkeypatch):
+    # Covers: FR-CGR-01  (SC-002: an unchanged sync costs nothing)
+    container, store, scheduler, gateway, extractor = git_wired(
+        tmp_path, monkeypatch, checkpoint='{"org/a": "ca1"}'
+    )
+    scheduler.tick(NOON)
+    first_calls = list(extractor.calls)
+
+    # The next cadence: same checkpoint, same commit.
+    scheduler._state = scheduler._state.model_copy(
+        update={"last_run": {"incremental:git-src": NOON}, "since": NOON}
+    )
+    scheduler._started = True
+    scheduler.tick(NOON + timedelta(minutes=15))
+
+    assert extractor.calls == first_calls  # no second extraction
+    assert container.code_graph.graph_writes == [("git-src", "org/a")]  # one write ever
+
+
+def test_a_dry_run_never_indexes(tmp_path, monkeypatch):
+    container, store, scheduler, gateway, extractor = git_wired(
+        tmp_path, monkeypatch, checkpoint='{"org/a": "ca1"}'
+    )
+    # Make the scheduled job not due, so only the dry-run request runs.
+    path = scheduler._sources_file
+    path.write_text(GIT_CONFIG.replace("every: 15m", "every: 1d"), encoding="utf-8")
+    scheduler._state = scheduler._state.model_copy(
+        update={"last_run": {"incremental:git-src": NOON}, "since": NOON}
+    )
+    scheduler._started = True
+
+    request = serve(container, scheduler, source_id="git-src", mode="incremental", dry_run=True)
+
+    assert request.status is RequestStatus.DONE
+    assert store.entries == {}
+    assert extractor.calls == []
+    assert container.code_graph.replaced == []
+
+
+def test_a_source_without_the_flag_never_indexes(tmp_path, monkeypatch):
+    # Plan P-10: extraction is a per-source switch, off by default -- a GitLab
+    # source that did not ask for it syncs documents and nothing more.
+    config = GIT_CONFIG.replace("    extract_code: true\n", "")
+    container, store, scheduler, gateway, extractor = git_wired(
+        tmp_path, monkeypatch, config=config, checkpoint='{"org/a": "ca1"}'
+    )
+
+    scheduler.tick(NOON)
+
+    assert len(store.entries) == 1  # the document synced
+    assert extractor.calls == []
+    assert container.code_graph.replaced == []
 
 
 def test_every_enabled_source_can_be_requested_at_once(wired):

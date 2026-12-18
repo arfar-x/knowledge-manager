@@ -64,6 +64,10 @@ class Container:
     heartbeats: Any = None
     #: Manual records, the `form` source's documents (FR-SRC-07).
     forms: Any = None
+    #: The code layer (specs/010-cross-repo-facts): written only by the
+    #: indexing run after a sync, read by the question doors. None until
+    #: wired; the scheduler's indexing hook uses it.
+    code_graph: Any = None
     #: Closes whatever else was opened for the above.
     _closers: list[Callable[[], None]] = field(default_factory=list)
 
@@ -84,12 +88,14 @@ def build(settings: Settings | None = None) -> Container:
     wiring -- doesn't require the driver to be installed.
     """
     from kb.adapters.outbound.postgres_connection import ResilientConnection
+    from kb.adapters.outbound.postgres_code_graph import PostgresCodeGraphStore
     from kb.adapters.outbound.postgres_graph import PostgresGraphStore
     from kb.adapters.outbound.postgres_runs import (
         PostgresHeartbeat,
         PostgresRunLog,
         PostgresSyncQueue,
     )
+    from kb.adapters.outbound.fixed_summarizer import CarriedDraftSummarizer
     from kb.adapters.outbound.form_source import PresetSummarizer
     from kb.adapters.outbound.postgres_forms import PostgresFormRecords
     from kb.adapters.outbound.postgres_store import PostgresEntryStore
@@ -102,13 +108,18 @@ def build(settings: Settings | None = None) -> Container:
     beat_connection = ResilientConnection.to(settings.database_url)
     clock = SystemClock(settings.tzinfo)
     graph = PostgresGraphStore(store.connection)
+    code_graph = PostgresCodeGraphStore(store.connection)
     # Manual records arrive with the wording their author approved; the model
     # is asked only for what does not (adapters/outbound/form_source.py).
-    # Chunks are deterministic and need no model; extraction is wired only
-    # when the endpoint is configured, and a source extracts only when its
-    # vocabulary says so (container.build_extractor).
+    # The code layer's `system` entries carry a deterministic draft that the
+    # model is never asked about (specs/010-cross-repo-facts); everything else
+    # passes through untouched. Chunks are deterministic and need no model;
+    # extraction is wired only when the endpoint is configured, and a source
+    # extracts only when its vocabulary says so (container.build_extractor).
     reconcile = ReconcileDocument(
-        store, PresetSummarizer(build_summarizer(settings)), clock, graph=graph,
+        store,
+        CarriedDraftSummarizer(PresetSummarizer(build_summarizer(settings))),
+        clock, graph=graph,
         extractor=build_extractor(settings),
     )
     return Container(
@@ -128,6 +139,7 @@ def build(settings: Settings | None = None) -> Container:
         queue=PostgresSyncQueue(store.connection),
         heartbeats=PostgresHeartbeat(beat_connection),
         forms=PostgresFormRecords(store.connection),
+        code_graph=code_graph,
         _closers=[beat_connection.close],
     )
 

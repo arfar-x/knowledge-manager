@@ -42,7 +42,13 @@ from kb.domain.content import ContentPolicy
 from kb.domain.graph import Vocabulary
 from kb.domain.runs import RunStatus, Trigger
 from kb.domain.visibility import SourceAccess
-from kb.sources_config import FORM_SOURCE_ID, ConfigError, SourcesConfig, load
+from kb.sources_config import (
+    FORM_SOURCE_ID,
+    ConfigError,
+    GitLabSource,
+    SourcesConfig,
+    load,
+)
 
 logger = logging.getLogger("kb.scheduler")
 
@@ -498,19 +504,87 @@ class Scheduler:
             # Only after the run returned: a checkpoint advanced past a failure
             # would skip whatever that run never saw.
             self._container.store.set_checkpoint(source.source_id, report.checkpoint)
+        code_counts: dict[str, int] = {}
+        if not dry_run and isinstance(source_config, GitLabSource) and source_config.extract_code:
+            # The code layer's indexing pass rides a successful sync (plan
+            # P-3): the checkpoint is the heads, and only the projects whose
+            # commit moved are extracted. It never fails the sync -- a
+            # failure is recorded in the run's log and retried next cadence.
+            try:
+                code_counts = self._index_code(source_config, report.checkpoint, collect)
+            except Exception as exc:
+                collect(f"code indexing failed: {exc}")
+                logger.exception("code indexing after %s failed", source.source_id)
+            collect.flush()
         if report.rejected:
             logger.warning("%s rejected %d documents: %s", source.source_id,
                            len(report.rejected), "; ".join(report.rejected[:5]))
         return _Result(
-            counts=report.model_dump(
-                include={
-                    "seen", "created", "updated", "unchanged", "revived", "missing",
-                    "summarized", "content_stored", "content_purged",
-                }
-            ),
+            counts={
+                **report.model_dump(
+                    include={
+                        "seen", "created", "updated", "unchanged", "revived", "missing",
+                        "summarized", "content_stored", "content_purged",
+                    }
+                ),
+                **code_counts,
+            },
             rejected=report.rejected,
             checkpoint=report.checkpoint,
         )
+
+    def _index_code(
+        self,
+        config: GitLabSource,
+        checkpoint: str | None,
+        collect: LineCollector,
+    ) -> dict[str, int]:
+        """One indexing run over the source's repositories: fetch what moved,
+        extract it, store the map and the project's rows, and anchor each
+        repository with its `system` entry through the same funnel (FR-SYS-01).
+        """
+        from kb.adapters.outbound.gitlab_source import checkpoint_heads
+        from kb.adapters.outbound.source_factory import (
+            build_code_extractor,
+            build_code_gateway,
+        )
+        from kb.application.use_cases.index_repositories import (
+            IndexedProject,
+            IndexRepositories,
+        )
+
+        projects = tuple(
+            IndexedProject(
+                source_id=config.id,
+                project_path=project.path,
+                ref=project.ref,
+                url=f"{config.base_url.rstrip('/')}/{project.path}",
+                location_kind=config.kind,
+            )
+            for project in config.projects
+        )
+        if not projects:
+            return {}
+        report = IndexRepositories(
+            build_code_gateway(config),
+            build_code_extractor(),
+            self._container.code_graph,
+            self._container.reconcile,
+            self._container.clock,
+        ).execute(projects, heads=checkpoint_heads(checkpoint))
+        for failure in report.failed:
+            collect(f"code indexing failed: {failure}")
+            logger.warning("code indexing: %s", failure)
+        collect(
+            f"code indexing: indexed={report.indexed} skipped={report.skipped} "
+            f"systems={report.systems} failed={len(report.failed)}"
+        )
+        return {
+            "code_indexed": report.indexed,
+            "code_skipped": report.skipped,
+            "code_systems": report.systems,
+            "code_failed": len(report.failed),
+        }
 
     #: How often an out-of-step set of manual records is retried.
     FORMS_RETRY = timedelta(seconds=60)

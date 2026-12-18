@@ -195,11 +195,11 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered. Statuses:
 
 | id | Requirement | Status |
 |---|---|---|
-| FR-CGR-01 | Sync MUST extract a code map for each configured code repository — during sync only, never on the query path — and MUST keep it keyed by the repository's commit; a re-sync at an unchanged commit MUST NOT re-extract or rewrite its rows. | planned |
-| FR-CGR-02 | The code graph MUST be built from the stored code map and MUST hold structural nodes — endpoint, job, queue, event, topic, producer, consumer, service — and structural edges — call, import, emit, subscribe, route, relay, redirect, transform. It MUST hold structure, never code text. | planned |
-| FR-CGR-03 | Every code-graph row MUST carry evidence — file, line, and the blob identity of the version it was extracted from — so a caller can fetch the real resource; the layer MUST NOT store code lines. | planned |
+| FR-CGR-01 | Sync MUST extract a code map for each configured code repository — during sync only, never on the query path — and MUST keep it keyed by the repository's commit; a re-sync at an unchanged commit MUST NOT re-extract or rewrite its rows. | done |
+| FR-CGR-02 | The code graph MUST be built from the stored code map and MUST hold structural nodes — endpoint, job, queue, event, topic, producer, consumer, service — and structural edges — call, import, emit, subscribe, route, relay, redirect, transform. It MUST hold structure, never code text. | done |
+| FR-CGR-03 | Every code-graph row MUST carry evidence — file, line, and the blob identity of the version it was extracted from — so a caller can fetch the real resource; the layer MUST NOT store code lines. | done |
 | FR-CGR-04 | Endpoint route paths MUST be recovered deterministically — from contract artifacts and route registrations — so path-based questions can match endpoints without inference. | planned |
-| FR-CGR-05 | The code graph MUST be fully derivable and rebuildable from the stored code maps: a rebuild MUST replace per-commit rows in a single transaction, so a reader sees the old layer or the new one, never a partial one. | planned |
+| FR-CGR-05 | The code graph MUST be fully derivable and rebuildable from the stored code maps: a rebuild MUST replace per-commit rows in a single transaction, so a reader sees the old layer or the new one, never a partial one. | done |
 | FR-CGR-06 | Code-graph rows MUST obey capability 005's visibility model as their RBAC: a row is visible exactly when its source repository's source is visible to the caller (the pattern FR-CHK-06 and FR-REL-06 establish for entries, extended to this layer). No new authorization concept is introduced. | planned |
 | FR-CGR-07 | The direct consumers and dependencies of any code-graph row MUST be retrievable through a read-only door, bounded in result count and filtered by visibility (FR-CGR-06). | planned |
 
@@ -207,8 +207,8 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered. Statuses:
 
 | id | Requirement | Status |
 |---|---|---|
-| FR-SYS-01 | Each indexed code repository MUST have exactly one catalog entry of type `system`, located at the repository's canonical URL, created through the single write funnel — never around it. | planned |
-| FR-SYS-02 | The `system` entry MUST resolve through the existing entity-name resolution, so a question about the project anchors to it like any other entity (FR-GRP-01). | planned |
+| FR-SYS-01 | Each indexed code repository MUST have exactly one catalog entry of type `system`, located at the repository's canonical URL, created through the single write funnel — never around it. | done |
+| FR-SYS-02 | The `system` entry MUST resolve through the existing entity-name resolution, so a question about the project anchors to it like any other entity (FR-GRP-01). | done |
 
 ### Facts — `FR-FCT`
 
@@ -246,7 +246,7 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered. Statuses:
 | id | Requirement | Status |
 |---|---|---|
 | NFR-CRF-01 | Answer assembly MUST wait on nothing but the catalog database — the guarantee search makes (NFR-PRF-02): with the model endpoint down, every stored answer is served unchanged. | planned |
-| NFR-CRF-02 | Extraction cost MUST scale with the repositories and commits a run processes, never with the size of the catalog. | planned |
+| NFR-CRF-02 | Extraction cost MUST scale with the repositories and commits a run processes, never with the size of the catalog. | done |
 | NFR-CRF-03 | The code graph MUST sit behind a port in `application/`, so the store is a replaceable adapter and no use case names a database (the rule NFR-GRP-03 establishes). | planned |
 | NFR-CRF-04 | The layer MUST be designed for 10³–10⁴ nodes per repository and sparse cross-repo facts; plain relational tables are the default, and a dedicated graph database is out of scope until a revisit trigger in [research.md](research.md) is met. | planned |
 

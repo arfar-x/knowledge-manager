@@ -466,3 +466,39 @@ def test_a_source_carries_its_relation_vocabulary_and_without_one_extracts_nothi
             "sources:\n  - {id: w, kind: confluence, graph: {knds: [x]}}\n",
             env={},
         )
+
+
+def test_the_code_indexing_flag_is_off_by_default_and_per_source(tmp_path):
+    # Covers: FR-CGR-01  (plan P-10: `extract_code` is a per-source switch,
+    # off by default, so turning code indexing on is a deliberate act and one
+    # source's choice never drags another's sync into running the tool.)
+    from kb.sources_config import parse
+
+    path = write(
+        tmp_path,
+        """
+approved: true
+sources:
+  - id: code-on
+    kind: gitlab
+    base_url: https://git.example.com
+    extract_code: true
+    projects:
+      - path: org/a
+  - id: code-off
+    kind: gitlab
+    base_url: https://git.example.com
+    projects:
+      - path: org/b
+""",
+    )
+    config = load(str(path), env={})
+    assert config.source("code-on").extract_code is True
+    assert config.source("code-off").extract_code is False
+    # A non-boolean is refused like every other field, not coerced silently.
+    with pytest.raises(ConfigError):
+        parse(
+            "sources:\n  - {id: w, kind: gitlab, base_url: 'https://x',"
+            " extract_code: yes-please}\n",
+            env={},
+        )

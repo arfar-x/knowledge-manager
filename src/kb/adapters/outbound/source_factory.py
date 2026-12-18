@@ -129,6 +129,28 @@ def credential_presence(config: AnySource, env: Mapping[str, str] | None = None)
     return {name: bool(environment.get(name)) for name in credential_variables(config)}
 
 
+def build_code_gateway(config: GitLabSource, env: Mapping[str, str] | None = None):
+    """The code layer's fetch door for a GitLab source (specs/010-cross-repo-
+    facts): same read-only service account, same variable the config names --
+    never a second credential."""
+    from kb.adapters.outbound.gitlab_code_gateway import GitLabCodeGateway
+
+    environment = process_environment() if env is None else env
+    token = environment.get(config.token_env)
+    if not token:
+        raise MissingCredential(config.id, (config.token_env,))
+    return GitLabCodeGateway(config, token=token)
+
+
+def build_code_extractor():
+    """The code extractor (specs/010-cross-repo-facts): the graphify tool on
+    PATH. Its absence is `ExtractionUnavailable` at extraction time, recorded
+    per repository -- building it never fails (plan P-10)."""
+    from kb.adapters.outbound.graphify_extractor import GraphifyExtractor
+
+    return GraphifyExtractor()
+
+
 #: The kinds `build_source` can build -- what the console may add.
 BUILDABLE_KINDS = ("confluence", "jira", "gitlab")
 

@@ -82,6 +82,20 @@ def title_from(markdown: str, file_path: str) -> str:
     return stem.replace("-", " ").replace("_", " ").strip() or name
 
 
+def checkpoint_heads(checkpoint: str | None) -> dict[str, str]:
+    """A GitLab sync's checkpoint -- each project's head commit, as JSON --
+    back to the mapping it encodes. Unreadable or absent: empty, and the
+    caller falls back to asking the gateway. The code layer's indexing run
+    uses it as its head source (plan P-3)."""
+    if not checkpoint:
+        return {}
+    try:
+        marks = json.loads(checkpoint)
+    except (TypeError, ValueError):
+        return {}
+    return marks if isinstance(marks, dict) else {}
+
+
 class GitLabKnowledgeSource:
     """Implements `kb.application.ports.KnowledgeSource`."""
 
@@ -156,14 +170,10 @@ class GitLabKnowledgeSource:
         return self._read(project, scope, self._ref_for(project), file_path)
 
     def _parse_checkpoint(self, checkpoint: str | None) -> dict[str, str]:
-        if not checkpoint:
-            return {}
-        try:
-            marks = json.loads(checkpoint)
-        except (TypeError, ValueError):
+        marks = checkpoint_heads(checkpoint)
+        if checkpoint and not marks:
             logger.warning("ignoring an unreadable checkpoint; walking instead")
-            return {}
-        return marks if isinstance(marks, dict) else {}
+        return marks
 
     def checkpoint(self) -> str | None:
         """Each project's current head, as JSON. Opaque to the caller, which is

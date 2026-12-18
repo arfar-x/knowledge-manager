@@ -88,6 +88,12 @@ sources:
     # graph:
     #   kinds: [depends_on, owned_by, part_of]
     #   entity_types: [project, system, team]
+    # Index the repositories' code structure at sync time: endpoints, events,
+    # topics, jobs and their edges, as a second derived layer (the code graph).
+    # Off by default; inferred claims wait in the console's review queue. The
+    # extraction tool ships pinned in the server image -- if it cannot run for
+    # one repository, the run records it and continues.
+    # extract_code: true
     projects:
       - path: platform/specs                 # a whole repo
         scopes: [{ dir: ".", type: spec }]

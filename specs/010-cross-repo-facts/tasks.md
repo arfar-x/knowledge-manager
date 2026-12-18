@@ -43,7 +43,7 @@ story builds on. No story work begins before this phase is green.
   `FakeCodeGraphStore` — extend `tests/application/fakes.py`
 - [x] T007 Port-model test: the fakes satisfy the protocols by `isinstance`
   — `tests/application/test_ports_models.py`
-- [ ] T008 Container wiring + grants — `src/kb/container.py`;
+- [x] T008 Container wiring + grants — `src/kb/container.py`;
   `sql/grants.sql` (SELECT on the five tables for the query role) and
   `sql/grants_admin.sql` (SELECT for admin, **no write grant**); the admin
   no-write-grant assertion lands here (SC-008 grant side)
@@ -60,41 +60,41 @@ FR-CGR-05…06, FR-SYS-01…02, NFR-CRF-02, NFR-CRF-04 (SC-001, SC-002).
 
 ### Tests first — they must fail before implementation
 
-- [ ] T009 [P] [US1] Indexing tests: unchanged commit → zero extraction,
+- [x] T009 [P] [US1] Indexing tests: unchanged commit → zero extraction,
   zero rewrites (call counts on the ports, SC-002); new commit → map and
   graph replaced; one repo's failure reported and skipped, the run finishes;
   the `system` entry comes out of the funnel with the right type, location
   and external id — `tests/application/test_index_repositories.py`
-- [ ] T010 [P] [US1] Domain tests: draft validation (invalid node/edge/
+- [x] T010 [P] [US1] Domain tests: draft validation (invalid node/edge/
   draft impossible), `fact_key` stability, kind floor —
   `tests/domain/test_code_graph.py`
-- [ ] T011 [US1] Integration: `replace_graph` in one transaction (old layer
+- [x] T011 [US1] Integration: `replace_graph` in one transaction (old layer
   or new, never partial), rebuild reproduces the layer exactly on plain
   tables (SC-001, NFR-CRF-04), visibility matrix — a row is visible exactly
   when its source is (FR-CGR-06) — `tests/integration/test_code_graph_store.py`
 
 ### Implementation
 
-- [ ] T012 [P] [US1] GitLab gateway adapter: `head`, `archive` over the
+- [x] T012 [P] [US1] GitLab gateway adapter: `head`, `archive` over the
   API (read-only token via `source_factory`'s environment lookup) —
   `src/kb/adapters/outbound/gitlab_code_gateway.py`
-- [ ] T013 [P] [US1] Extractor adapter: subprocess CLI + `graph.json`
+- [x] T013 [P] [US1] Extractor adapter: subprocess CLI + `graph.json`
   parse/validate + symbol-kind mapping, rationale nodes dropped (plan
   P-5) — `src/kb/adapters/outbound/graphify_extractor.py`
-- [ ] T014 [US1] Postgres store adapter, write side: `replace_map`,
+- [x] T014 [US1] Postgres store adapter, write side: `replace_map`,
   `get_map_commit`, `replace_graph` (delete+insert per project in one
   transaction), `clear_project`, `rebuild_all` —
   `src/kb/adapters/outbound/postgres_code_graph.py` (depends T009's shapes)
-- [ ] T015 [US1] `IndexRepositories` use case over ports only (plan P-3):
+- [x] T015 [US1] `IndexRepositories` use case over ports only (plan P-3):
   checkpoint-keyed skip, archive → extract → store, changed-path handling
   hook for phase 2, `system` `SourceDocument` through `ReconcileDocument` —
   `src/kb/application/use_cases/index_repositories.py`
-- [ ] T016 [US1] Config + scheduler hook: `extract_code` flag on the
+- [x] T016 [US1] Config + scheduler hook: `extract_code` flag on the
   GitLab source config (default off, plan P-10), console sources-editor
   round-trip, and the scheduler runs indexing after a successful non-dry
   run — `src/kb/sources_config.py`, `src/kb/adapters/outbound/sources_editor.py`,
   `src/kb/adapters/inbound/scheduler.py`; a config test covers the flag
-- [ ] T017 [US1] Flip to `done`: FR-CGR-01, FR-CGR-02, FR-CGR-03,
+- [x] T017 [US1] Flip to `done`: FR-CGR-01, FR-CGR-02, FR-CGR-03,
   FR-CGR-05, FR-CGR-06, FR-SYS-01, FR-SYS-02, NFR-CRF-02, NFR-CRF-04 —
   each with its `# Covers:` claim from T009–T011
 
