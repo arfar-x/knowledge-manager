@@ -241,6 +241,7 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered.
 | FR-ADM-26 | The reports list MUST show an in-progress run's progress as a bar whenever its total is known -- the run's own expected total, otherwise the last completed full run's seen count -- and a request the scheduler is serving MUST show the progress of the run it carries; a row with no known total shows no bar. | done |
 | FR-ADM-27 | The issues view MUST state whether the failures it lists are open or historical: when the health verdict (FR-ADM-25) counts no unresolved failure, it MUST say the listed runs are historical records that a later run superseded or that aged out of the verdict's window; when the verdict names problems, it MUST show them at the top of the list. | done |
 | FR-ADM-28 | The source editor MUST be able to set and clear a GitLab source's group (FR-SRC-08), and MUST point out when a GitLab source names neither a group nor a project -- such a source syncs nothing. | done |
+| FR-ADM-29 | The overview MUST state the verdict's latest situation in detail: when the verdict counts no open failure but runs failed in the last 24 hours, it MUST say those failures were superseded or aged out instead of showing an unqualified all-clear; and when the summarizer verdict is failing, it MUST show the error the scheduler reported. | done |
 
 ### Key Entities
 

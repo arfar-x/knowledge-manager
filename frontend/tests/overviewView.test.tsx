@@ -132,6 +132,30 @@ describe('OverviewView', () => {
     expect(await screen.findByText('Nothing has run yet.')).toBeInTheDocument();
   });
 
+  it('explains recent failures behind a healthy verdict, and shows the summarizer error', async () => {
+    mockFetch(
+      routes({
+        'GET /api/overview': {
+          body: overviewFixture({
+            health: 'healthy',
+            problems: [],
+            scheduler: {
+              alive: true, beat_at: '2026-10-14T11:59:00Z', working_on: null,
+              summarizer: 'failing', summarizer_error: 'Read timed out. (read timeout=60.0)',
+            },
+            runs_24h: { runs: 5, succeeded: 3, warned: 0, failed: 2, running: 0, success_rate: 0.6 },
+          }),
+        },
+      }),
+    );
+    view();
+    // Covers: FR-ADM-29
+    expect(await screen.findByText(/Nothing is open/)).toBeInTheDocument();
+    expect(screen.getByText(/2 runs failed in the last 24 hours/)).toBeInTheDocument();
+    expect(screen.getByText(/superseded by a later run or aged out/)).toBeInTheDocument();
+    expect(screen.getByText(/Read timed out/)).toBeInTheDocument();
+  });
+
   it('Run check asks the server and shows the report', async () => {
     const { calls } = mockFetch(
       routes({

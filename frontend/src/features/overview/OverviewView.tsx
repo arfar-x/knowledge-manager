@@ -76,6 +76,14 @@ export function OverviewView({ onNavigate }: { onNavigate: (name: string, param?
               </li>
             ))}
           </ul>
+        ) : data.runs_24h.failed > 0 ? (
+          // FR-ADM-29: an unqualified all-clear next to "3 failed" reads as a
+          // contradiction. Say what the verdict means: those runs are superseded
+          // or aged out, none of them is open.
+          <p className="mt-2 text-xs text-slate-400">
+            Nothing is open. {data.runs_24h.failed} run{data.runs_24h.failed === 1 ? '' : 's'} failed in the last 24 hours;
+            each was superseded by a later run or aged out of the verdict&apos;s window. The record is in Reports.
+          </p>
         ) : (
           <p className="mt-2 text-xs text-slate-400">Nothing needs attention.</p>
         )}
@@ -203,6 +211,10 @@ export function OverviewView({ onNavigate }: { onNavigate: (name: string, param?
                 }
                 warn={data.scheduler?.summarizer === 'failing'}
               />
+              {/* FR-ADM-29: the error the scheduler reported, next to the verdict. */}
+              {data.scheduler?.summarizer === 'failing' && data.scheduler.summarizer_error ? (
+                <p className="mt-1.5 break-words text-[11px] leading-relaxed text-rose-300">{data.scheduler.summarizer_error}</p>
+              ) : null}
             </dl>
           </div>
         </div>
