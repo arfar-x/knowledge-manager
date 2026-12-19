@@ -235,6 +235,8 @@ services:
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # Summaries are not streamed; a slow model needs minutes per request (FR-CFG-16).
+      SUMMARIZER_TIMEOUT_SECONDS: ${SUMMARIZER_TIMEOUT_SECONDS:-}
       PYTHONDONTWRITEBYTECODE: "1"
     volumes:
       - ./config/sources.yaml:/opt/kb/config/sources.yaml

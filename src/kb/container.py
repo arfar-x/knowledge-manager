@@ -170,6 +170,7 @@ def build_summarizer(settings: Settings):
         model=settings.summarizer_model,
         api_key=settings.summarizer_api_key,
         languages=settings.summary_languages,
+        timeout=settings.summarizer_timeout,
     )
 
 
@@ -185,6 +186,7 @@ def build_extractor(settings: Settings):
         base_url=settings.summarizer_url,
         model=settings.summarizer_model,
         api_key=settings.summarizer_api_key,
+        timeout=settings.summarizer_timeout,
     )
 
 
@@ -200,6 +202,7 @@ def build_fact_pipeline(settings: Settings):
         base_url=settings.summarizer_url,
         model=settings.summarizer_model,
         api_key=settings.summarizer_api_key,
+        timeout=settings.summarizer_timeout,
     )
 
 

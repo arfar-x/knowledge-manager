@@ -43,17 +43,20 @@ class StubSession:
         self.responses = list(responses)
         self.requests: list[tuple[str, dict[str, Any]]] = []
         self.sent_headers: list[dict[str, Any]] = []
+        self.timeouts: list[Any] = []
         self.headers: dict[str, str] = {}
         self.auth: tuple[str, str] | None = None
 
     def get(self, url: str, **kwargs: Any) -> StubResponse:
         self.requests.append((url, kwargs.get("params") or {}))
         self.sent_headers.append(kwargs.get("headers") or {})
+        self.timeouts.append(kwargs.get("timeout"))
         return self.responses.pop(0)
 
     def post(self, url: str, **kwargs: Any) -> StubResponse:
         self.requests.append((url, kwargs.get("json") or {}))
         self.sent_headers.append(kwargs.get("headers") or {})
+        self.timeouts.append(kwargs.get("timeout"))
         return self.responses.pop(0)
 
 
@@ -476,6 +479,45 @@ def test_a_model_the_endpoint_does_not_list_is_reported_not_rejected():
     summarize, _ = summarizer([StubResponse({"data": [{"id": "something-else"}]}), PROBE_OK])
     result = summarize.check()
     assert result["ok"] is True and result["model_served"] is False
+
+
+def test_the_generation_timeout_is_configured_and_the_probe_stays_quick():
+    # Covers: FR-CFG-16
+    # Summaries are not streamed: the reply arrives complete, so a slow model
+    # needs minutes. The probe is trivial, so it keeps a short timeout --
+    # otherwise a stuck endpoint would stall the scheduler's gate for the whole
+    # generation timeout.
+    from kb.config import Settings
+
+    assert Settings(database_url="postgresql://x/y").summarizer_timeout == 600.0
+    configured = Settings.from_env(
+        {"DATABASE_URL": "postgresql://x/y", "SUMMARIZER_TIMEOUT_SECONDS": "90"}
+    )
+    assert configured.summarizer_timeout == 90.0
+
+    summarize, session = summarizer([StubResponse({"data": []}), PROBE_OK], timeout=600.0)
+    summarize.check()
+    assert session.timeouts == [60.0, 60.0]
+
+    generate, sessions = summarizer([completion(SAMPLE)], timeout=600.0)
+    generate.draft(source_document())
+    assert sessions.timeouts == [600.0]
+
+
+def test_the_container_gives_every_model_role_the_configured_timeout():
+    # Covers: FR-CFG-16
+    from kb.config import Settings
+    from kb.container import build_extractor, build_fact_pipeline, build_summarizer
+
+    settings = Settings(
+        database_url="postgresql://x/y",
+        summarizer_url="https://llm.internal/v1",
+        summarizer_model="a-model",
+        summarizer_timeout=123.0,
+    )
+    assert build_summarizer(settings)._timeout == 123.0
+    assert build_extractor(settings)._timeout == 123.0
+    assert build_fact_pipeline(settings)._timeout == 123.0
 
 
 def test_the_api_key_is_sent_when_there_is_one():

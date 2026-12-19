@@ -65,6 +65,11 @@ class Settings(BaseModel):
     summarizer_url: str | None = None
     summarizer_model: str | None = None
     summarizer_api_key: str | None = None
+    #: How long one model request may take, in seconds (FR-CFG-16). Summaries
+    #: are not streamed -- the first byte arrives when the whole completion is
+    #: generated -- so a slow model on a 6000-character document needs minutes,
+    #: not the ~60 a chat UI would tolerate.
+    summarizer_timeout: float = Field(default=600.0, gt=0)
     #: Which languages every entry is catalogued in. Two languages is what lets
     #: a question in one find a document written in the other.
     summary_languages: tuple[str, ...] = ("en",)
@@ -149,6 +154,7 @@ class Settings(BaseModel):
             ("summarizer_url", "OPENAI_BASE_URL"),
             ("summarizer_model", "OPENAI_MODEL"),
             ("summarizer_api_key", "OPENAI_API_KEY"),
+            ("summarizer_timeout", "SUMMARIZER_TIMEOUT_SECONDS"),
             ("summary_languages", "SUMMARY_LANGUAGES"),
             ("timezone", "TIMEZONE"),
             ("oidc_issuer", "OIDC_ISSUER"),

@@ -83,6 +83,12 @@ _PROBE_SYSTEM = (
 )
 _PROBE_USER = "ping"
 
+#: The probe's own timeout, however long the generation timeout is (FR-CFG-16).
+#: The probe is a trivial request: if it takes more than a minute the endpoint
+#: is stuck or queued behind something else, and the scheduler's gate must fail
+#: quickly rather than stall a run for the whole generation timeout.
+_PROBE_TIMEOUT = 60.0
+
 
 def _extract_json(content: str) -> dict[str, Any]:
     """Models wrap JSON in prose or fences even when told not to, so strip
@@ -165,7 +171,7 @@ class LlmSummarizer:
         url = self._url.removesuffix("/chat/completions") + "/models"
         headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
         try:
-            response = self._session.get(url, headers=headers, timeout=self._timeout)
+            response = self._session.get(url, headers=headers, timeout=_PROBE_TIMEOUT)
             response.raise_for_status()
             payload = response.json()
         except Exception as exc:
@@ -254,7 +260,7 @@ class LlmSummarizer:
 
     def _verify_structured_output(self) -> tuple[bool, str | None]:
         try:
-            content = self._complete(_PROBE_SYSTEM, _PROBE_USER)
+            content = self._complete(_PROBE_SYSTEM, _PROBE_USER, timeout=_PROBE_TIMEOUT)
             payload = _extract_json(content)
         except Exception as exc:
             return False, str(exc)
@@ -262,9 +268,10 @@ class LlmSummarizer:
             return False, f"expected {{'probe': 'ok'}}, got {payload!r}"
         return True, None
 
-    def _complete(self, system: str, user: str) -> str:
+    def _complete(self, system: str, user: str, timeout: float | None = None) -> str:
         return _chat(
-            self._session, self._url, self._model, self._api_key, self._timeout, system, user
+            self._session, self._url, self._model, self._api_key,
+            self._timeout if timeout is None else timeout, system, user,
         )
 
     def _parse(self, content: str) -> SummaryDraft:

@@ -42,6 +42,7 @@ All live in `.env` unless a row says otherwise.
 | `OPENAI_BASE_URL` | no | none | An OpenAI-compatible **base** URL, ending in `/v1`. A pasted `/v1/chat/completions` is trimmed; a non-URL fails at startup. Unset means sync catalogs documents under their real titles, undescribed. |
 | `OPENAI_MODEL` | no | none | The id the endpoint serves. `kb check` reports whether it is among them. |
 | `OPENAI_API_KEY` | no | none | Optional: sent as `Authorization: Bearer …` when set, omitted when empty -- many self-hosted endpoints need no key. |
+| `SUMMARIZER_TIMEOUT_SECONDS` | no | 600 | How long one model request may take, in seconds. Summaries are not streamed -- the reply arrives complete -- so a slow model needs minutes; too low and summaries time out and entries stay undescribed. The compatibility probe keeps its own short timeout, so `kb check` fails fast against a stuck endpoint either way. |
 | `SUMMARY_LANGUAGES` | no | `en` | Comma-separated, e.g. `en,fa`. Every entry is catalogued in each, which is what lets a question in one language find a document written in another. The MCP server names these in `kb_search`'s description. |
 | `TIMEZONE` | no | `UTC` | IANA name (e.g. `UTC`). The nightly full scrape's `at: "03:00"` means 03:00 *here*; everything else compares instants and is unaffected. An unknown name fails at startup. |
 | `SOURCES_APPROVED` | no | `true` | The kill switch: `false` stops every source syncing without editing `sources.yaml`. Overrides the file's own `approved:`, and every command reports which one it used. |
