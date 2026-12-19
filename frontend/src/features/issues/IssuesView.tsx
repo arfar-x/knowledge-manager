@@ -2,7 +2,7 @@ import { AlertTriangle, KeyRound, Search, ServerCrash } from 'lucide-react';
 
 import { api } from '../../api/api';
 import { useConsole } from '../../components/ConsoleContext';
-import { Badge, StatusBadge } from '../../components/ui/Badge';
+import { Badge, StatusBadge, healthStyle } from '../../components/ui/Badge';
 import { Loading, LoadError, Notice, Page } from '../../components/ui/Page';
 import { card, sectionTitle } from '../../components/ui/styles';
 import { formatDateTime, relativeTime } from '../../lib/format';
@@ -15,6 +15,11 @@ export function IssuesView({ onOpenRun, onWriteRecord }: { onOpenRun: (id: numbe
   const data = issues.data;
   const now = overview.data?.now ?? new Date().toISOString();
   const quiet = !data.config_error && !data.runs.length && !data.missing_credentials.length && !data.refresh_queue.failures.length && data.summarizer?.state !== 'failing';
+  // The verdict, not the list, decides whether a failure is open: FR-ADM-25
+  // counts only failures that are still a source's latest run and young.
+  const verdict = overview.data;
+  const open = verdict != null && verdict.problems.length > 0;
+  const listed = data.runs.length > 0 || data.refresh_queue.failures.length > 0;
 
   return (
     <Page
@@ -22,6 +27,22 @@ export function IssuesView({ onOpenRun, onWriteRecord }: { onOpenRun: (id: numbe
       description="What needs attention, and what people searched for and did not find."
       onRefresh={issues.reload}
     >
+      {verdict ? (
+        open ? (
+          <Notice tone="rose">
+            <strong>Some of these failures are open, not history.</strong> The verdict is {healthStyle(verdict.health).label}:
+            <ul className="mt-2 space-y-1">
+              {verdict.problems.map((problem) => (
+                <li key={problem}>• {problem}</li>
+              ))}
+            </ul>
+          </Notice>
+        ) : listed ? (
+          <Notice tone="emerald">
+            <strong>These are historical records, not open problems.</strong> The verdict is {healthStyle(verdict.health).label} — a failure counts as open only while it is still its source&apos;s latest run and younger than 24 hours, so every run listed below was superseded by a later run or aged out. They are kept for the record; nothing here needs action.
+          </Notice>
+        ) : null
+      ) : null}
       {data.config_error ? <Notice tone="rose">The source configuration cannot be read: {data.config_error}</Notice> : null}
       {data.summarizer?.state === 'failing' ? (
         <Notice tone="rose">

@@ -63,11 +63,12 @@ export function LoadError({ error, onRetry }: { error: Error; onRetry?: () => vo
   );
 }
 
-export function Notice({ tone = 'amber', children }: { tone?: 'amber' | 'rose' | 'indigo'; children: ReactNode }) {
+export function Notice({ tone = 'amber', children }: { tone?: 'amber' | 'rose' | 'indigo' | 'emerald'; children: ReactNode }) {
   const styles = {
     amber: 'border-amber-500/30 bg-amber-500/10 text-amber-200',
     rose: 'border-rose-500/30 bg-rose-500/10 text-rose-200',
     indigo: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-200',
+    emerald: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200',
   }[tone];
   return <div className={`rounded-xl border p-4 text-xs leading-relaxed ${styles}`}>{children}</div>;
 }

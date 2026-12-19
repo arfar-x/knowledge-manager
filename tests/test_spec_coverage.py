@@ -22,6 +22,9 @@ from pathlib import Path
 KB_ROOT = Path(__file__).resolve().parent.parent
 SPECS_DIR = KB_ROOT / "specs"
 TESTS = Path(__file__).resolve().parent
+#: The console's own tests claim the same way; for console-only behaviour they
+#: are the only proof there is, so they count.
+FRONTEND_TESTS = KB_ROOT / "frontend" / "tests"
 
 #: A requirement row: `| FR-ENT-01 | The entry MUST ... | done |`
 REQUIREMENT_ROW = re.compile(
@@ -43,7 +46,12 @@ def spec_requirements() -> dict[str, str]:
 def claims() -> dict[str, set[str]]:
     """requirement id -> the test files claiming it."""
     found: dict[str, set[str]] = {}
-    for path in sorted(TESTS.rglob("test_*.py")):
+    paths = (
+        list(TESTS.rglob("test_*.py"))
+        + list(FRONTEND_TESTS.rglob("*.test.ts"))
+        + list(FRONTEND_TESTS.rglob("*.test.tsx"))
+    )
+    for path in sorted(paths):
         for match in CLAIM.finditer(path.read_text(encoding="utf-8")):
             for requirement in (part.strip() for part in match.group(1).split(",")):
                 found.setdefault(requirement, set()).add(path.name)

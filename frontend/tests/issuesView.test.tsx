@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 
 import { ConsoleProvider } from '../src/components/ConsoleContext';
 import { IssuesView } from '../src/features/issues/IssuesView';
-import { consoleRoutes, mockFetch, runFixture } from './helpers';
+import type { Overview } from '../src/api/types';
+import { consoleRoutes, mockFetch, overviewFixture, runFixture } from './helpers';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -17,9 +18,18 @@ const issuesFixture = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-function view(issues: Record<string, unknown>, props: { onWriteRecord?: (query: string) => void } = {}) {
+function view(
+  issues: Record<string, unknown>,
+  props: { onWriteRecord?: (query: string) => void } = {},
+  overviewOver: Partial<Overview> = {},
+) {
   const onOpenRun = vi.fn();
-  mockFetch(consoleRoutes({ 'GET /api/issues': { body: issuesFixture(issues) } }));
+  mockFetch(
+    consoleRoutes({
+      'GET /api/issues': { body: issuesFixture(issues) },
+      'GET /api/overview': { body: overviewFixture(overviewOver) },
+    }),
+  );
   render(
     <ConsoleProvider>
       <IssuesView onOpenRun={onOpenRun} onWriteRecord={props.onWriteRecord} />
@@ -81,5 +91,23 @@ describe('IssuesView', () => {
     expect(await screen.findByText(/The source configuration cannot be read/)).toBeInTheDocument();
     expect(screen.getByText(/The summarizer is failing its check/)).toBeInTheDocument();
     expect(screen.getByText(/timeout/)).toBeInTheDocument();
+  });
+
+  it('marks listed failures as historical records while the verdict counts none open', async () => {
+    view({ runs: [{ ...runFixture({ id: 9, status: 'error' }), error: '502 from the model gateway', rejected: [] }] });
+    // Covers: FR-ADM-27
+    expect(await screen.findByText(/These are historical records, not open problems/)).toBeInTheDocument();
+    expect(screen.getByText(/nothing here needs action/)).toBeInTheDocument();
+  });
+
+  it('names the open failures when the verdict counts some', async () => {
+    view(
+      { runs: [{ ...runFixture({ id: 9, status: 'error' }), error: '502 from the model gateway', rejected: [] }] },
+      {},
+      { health: 'degraded', problems: ['The latest run failed: wiki.'] },
+    );
+    // Covers: FR-ADM-27
+    expect(await screen.findByText(/Some of these failures are open, not history/)).toBeInTheDocument();
+    expect(screen.getByText('• The latest run failed: wiki.')).toBeInTheDocument();
   });
 });
