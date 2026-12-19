@@ -11,6 +11,12 @@ GRANT USAGE ON SCHEMA public TO kb_admin;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO kb_admin;
 
 GRANT INSERT, UPDATE, DELETE ON form_record, kb_source TO kb_admin;
+-- Search misses are shared gap telemetry, not the catalog: a console miss is
+-- a gap signal exactly like a tool's, and the search page must be able to
+-- return a search's honest "nothing matched" answer instead of failing on the
+-- log write. Append-only, as the reader's grant on the same table is.
+GRANT INSERT ON search_miss TO kb_admin;
+GRANT USAGE, SELECT ON SEQUENCE search_miss_id_seq TO kb_admin;
 -- History is append-only: no UPDATE, no DELETE.
 GRANT INSERT ON kb_source_revision TO kb_admin;
 -- A request is made by the console and answered by the scheduler; the console

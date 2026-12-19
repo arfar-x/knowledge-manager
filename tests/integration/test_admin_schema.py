@@ -55,7 +55,6 @@ def test_the_console_role_cannot_write_the_catalog(admin, store):
     for table, column in catalog.items():
         assert _refused(admin, f"DELETE FROM {table}"), table
         assert _refused(admin, f"UPDATE {table} SET {column} = {column}"), table
-    assert _refused(admin, "INSERT INTO search_miss (query, at) VALUES ('x', now())")
     assert _refused(admin, "INSERT INTO source_checkpoint (source_id) VALUES ('x')")
 
 
@@ -80,6 +79,12 @@ def test_the_console_role_reads_everything_and_writes_its_own_tables(admin, stor
     # History is append-only, even for the role that writes it.
     assert _refused(admin, "UPDATE kb_source_revision SET actor = 'someone'")
     assert _refused(admin, "DELETE FROM kb_source_revision")
+
+    # Search misses: the console's own no-hit searches are gaps like any
+    # tool's (FR-ADM-04), so the role may append -- and only append.
+    admin.execute("INSERT INTO search_miss (query, at) VALUES ('nothing', now())")
+    assert _refused(admin, "UPDATE search_miss SET query = 'other'")
+    assert _refused(admin, "DELETE FROM search_miss")
 
 
 # Covers: FR-ADM-04
