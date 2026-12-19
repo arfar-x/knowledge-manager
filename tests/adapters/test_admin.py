@@ -24,18 +24,24 @@ from kb.adapters.outbound.sources_file import FileSourcesFile
 from kb.application.ports.heartbeat import Heartbeat
 from kb.application.use_cases.draft_summary import DraftSummary
 from kb.application.use_cases.edit_sources import EditSources
+from kb.application.use_cases.entity_hub import EntityHub
 from kb.application.use_cases.get_entry import GetEntry
+from kb.application.use_cases.impact import ImpactWalk
 from kb.application.use_cases.manage_forms import ManageForms
 from kb.application.use_cases.request_sync import RequestSync
 from kb.application.use_cases.search_catalog import SearchCatalog
+from kb.application.use_cases.trace import TraceWalk
 from kb.application.ports.sync_queue import RequestStatus, SyncRequest
 from kb.config import AdminSettings, MissingSetting
+from kb.domain.code_graph import CodeEdge, CodeNode, Confidence, Evidence
 from kb.domain.entry import Entry, EntryType, Location
+from kb.domain.identity import entry_id_for
 from kb.domain.runs import RunStatus, Trigger
 from kb.domain.visibility import SourceAccess
 from tests.adapters.test_mcp_server import StubContainer
 from tests.application.fakes import (
     FakeClock,
+    FakeCodeGraphStore,
     FakeEntryStore,
     FakeFormRecords,
     FakeHeartbeats,
@@ -1145,3 +1151,163 @@ def test_console_search_refuses_like_the_tool_does(search_client):
     assert bad_type.status_code == 400
     not_a_list = client.post("/api/search", json=SEARCH_ARGUMENTS | {"tags": "payments"}, headers=CSRF)
     assert not_a_list.status_code == 400
+
+
+# -- the search page's other tool copies (FR-ADM-24) --------------------------
+# The page asks each phrase-applicable tool with one phrase and shows the
+# tool's own payload back; these prove the console's copies answer exactly
+# what the model-facing doors answer over the same data, in the operator's
+# scope (FR-GRV-03), and refuse a malformed phrase like any other route.
+
+CODE_EV = Evidence(file="handler.py", line=7, blob="c" * 40)
+
+
+@pytest.fixture()
+def phrase_client(world):
+    """The search page's four tools over one small catalog and code graph."""
+    store = search_store(restricted=False)
+    # The code graph's sources need their system entries in the store: the
+    # upsert is what records them as visible sources, and the walk reads the
+    # owning team off them -- as the model-facing door's tests do.
+    for source, project, team in (
+        ("open", "org/open", "platform"),
+        ("svc-a", "org/a", "platform"),
+        ("svc-b", "org/b", "payments"),
+    ):
+        store.upsert(
+            Entry(
+                id=entry_id_for(source, project),
+                type=EntryType.SYSTEM,
+                title={"en": project},
+                location=Location(
+                    kind="gitlab", ref={"project": project},
+                    url=f"https://git.example.com/{project}",
+                ),
+                source_id=source,
+                owner_team=team,
+                last_seen_at=NOW - timedelta(hours=1),
+            )
+        )
+    code_graph = FakeCodeGraphStore(store)
+    code_graph.nodes.extend(
+        [
+            CodeNode(
+                source_id="open", project_path="org/open", node_key="endpoint",
+                kind="endpoint", label="/v1/things", evidence=CODE_EV,
+            ),
+            CodeNode(
+                source_id="open", project_path="org/open", node_key="handler",
+                kind="function", label="handler()", evidence=CODE_EV,
+            ),
+            CodeNode(
+                source_id="svc-a", project_path="org/a", node_key="order.created",
+                kind="event", label="order.created", evidence=CODE_EV,
+            ),
+            CodeNode(
+                source_id="svc-b", project_path="org/b", node_key="orders",
+                kind="topic", label="orders", evidence=CODE_EV,
+            ),
+        ]
+    )
+    code_graph.edges.extend(
+        [
+            CodeEdge(
+                source_id="open", project_path="org/open", relation="call",
+                from_key="handler", to_source_id="open", to_project_path="org/open",
+                to_key="endpoint", confidence=Confidence.EXTRACTED, evidence=CODE_EV,
+            ),
+            CodeEdge(
+                source_id="svc-a", project_path="org/a", relation="relays",
+                from_key="order.created", to_source_id="svc-b", to_project_path="org/b",
+                to_key="orders", confidence=Confidence.EXTRACTED, evidence=CODE_EV,
+            ),
+        ]
+    )
+    world.search = SearchCatalog(store, FakeClock(NOW))
+    world.entity_hub = EntityHub(store)
+    world.impact = ImpactWalk(code_graph, entries=store)
+    world.trace = TraceWalk(code_graph, entries=store)
+    client = make_client(world)
+    signed_in(client)
+    return client, store, code_graph
+
+
+def tool_answer(store, code_graph, tool: str, arguments: dict) -> dict:
+    """What the model-facing door itself hands back, over the same data."""
+    container = StubContainer(store)
+    container.code_graph = code_graph
+    container.impact = ImpactWalk(code_graph, entries=store)
+    container.trace = TraceWalk(code_graph, entries=store)
+    app = mcp_server.build_app(container)
+    tools = {t.name: t for t in asyncio.run(app.list_tools())}
+    return asyncio.run(tools[tool].run(arguments)).structured_content
+
+
+def test_the_search_page_shows_each_tool_what_the_tool_itself_returns(phrase_client):
+    # Covers: FR-ADM-24
+    client, store, code_graph = phrase_client
+
+    entity = client.post("/api/entity", json={"name": "refund"}, headers=CSRF)
+    assert entity.status_code == 200
+    assert entity.json() == tool_answer(store, code_graph, "kb_entity", {"name": "refund"})
+    # Spelled out, not just compared: the hub really resolved the entry.
+    assert entity.json()["entry_count"] == 1
+    assert entity.json()["facets"][0]["source_id"] == "confluence-eng"
+
+    impact = client.post("/api/impact", json={"target": "/v1/things"}, headers=CSRF)
+    assert impact.json() == tool_answer(store, code_graph, "kb_impact", {"target": "/v1/things"})
+    (hop,) = impact.json()["hops"]
+    assert hop["node_key"] == "handler"  # the endpoint's caller, not the endpoint
+
+    trace = client.post("/api/trace", json={"start": "order.created"}, headers=CSRF)
+    assert trace.json() == tool_answer(store, code_graph, "kb_trace", {"start": "order.created"})
+    assert trace.json()["direction"] == "downstream"
+    assert trace.json()["hops"][0]["node_key"] == "orders"
+
+
+def test_a_phrase_nothing_knows_returns_the_tools_own_answer(phrase_client):
+    # Covers: FR-ADM-24
+    client, _, _ = phrase_client
+    # A not-found IS the tool's answer, so it travels as the payload, not an
+    # HTTP error -- the page shows what the tool returns.
+    unknown = client.post("/api/entity", json={"name": "zzz-nothing"}, headers=CSRF)
+    assert unknown.status_code == 200
+    assert unknown.json()["error"]["type"] == "not_found"
+
+    miss = client.post("/api/impact", json={"target": "/v1/nothing"}, headers=CSRF)
+    assert miss.json()["error"]["type"] == "not_found"
+    # The tool's own privacy, kept by the copy: the payload names nothing it
+    # was asked with.
+    assert "/v1/nothing" not in str(miss.json())
+
+    sideways = client.post(
+        "/api/trace", json={"start": "order.created", "direction": "sideways"}, headers=CSRF
+    )
+    assert sideways.json()["error"]["type"] == "bad_argument"
+
+
+def test_the_search_page_tools_run_with_the_operators_scope(world):
+    # Covers: FR-ADM-24, FR-GRV-03
+    store = search_store(restricted=True)
+    world.entity_hub = EntityHub(store)
+    client = make_client(world)
+    signed_in(client)
+    found = client.post("/api/entity", json={"name": "refund"}, headers=CSRF)
+    assert found.status_code == 200
+    assert "error" not in found.json()
+    # The tool's anonymous caller cannot see the group-restricted source; the
+    # operator's scope can.
+    blind = tool_answer(store, FakeCodeGraphStore(store), "kb_entity", {"name": "refund"})
+    assert blind["error"]["type"] == "not_found"
+
+
+def test_a_malformed_phrase_is_refused(phrase_client):
+    # Covers: FR-ADM-24
+    client, _, _ = phrase_client
+    for path, body in (
+        ("/api/entity", {"name": ""}),
+        ("/api/impact", {"target": "x", "depth": "3"}),
+        ("/api/trace", {"start": 5}),
+    ):
+        response = client.post(path, json=body, headers=CSRF)
+        assert response.status_code == 400, (path, response.text)

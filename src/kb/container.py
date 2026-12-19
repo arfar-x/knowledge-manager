@@ -261,6 +261,12 @@ class AdminContainer:
     related: Any = None
     #: `SearchCatalog` wired exactly as the model-facing door's (FR-ADM-24).
     search: Any = None
+    #: `EntityHub`, `ImpactWalk` and `TraceWalk` -- the search page's copies of
+    #: the other phrase-applicable tools (FR-ADM-24), wired as the
+    #: model-facing door's and called with the operator's scope (FR-GRV-03).
+    entity_hub: Any = None
+    impact: Any = None
+    trace: Any = None
     #: The code layer, read-only for the review queue (specs/010-cross-repo-
     #: facts): the console's role cannot write facts or decisions, and the
     #: review routes only read the queue and enqueue decisions (FR-COR-02).
@@ -334,6 +340,9 @@ def build_admin(settings: Settings | None = None) -> AdminContainer:
         search=SearchCatalog(
             store, clock, default_limit=settings.default_limit, stale_after=settings.stale_after
         ),
+        entity_hub=EntityHub(store),
+        impact=ImpactWalk(code_graph, entries=store),
+        trace=TraceWalk(code_graph, entries=store),
         sources_editor=EditSources(
             FileSourcesFile(Path(settings.sources_file)),
             RuamelSourceEditor(),

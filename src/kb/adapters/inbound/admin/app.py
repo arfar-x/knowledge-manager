@@ -97,6 +97,12 @@ class AdminServices:
     #: `SearchCatalog` (FR-ADM-23): the console's copy of `kb_search`, so an
     #: operator can see exactly what a tool call returns. None unwired.
     search: Any = None
+    #: `EntityHub`, `ImpactWalk` and `TraceWalk` -- the search page's copies of
+    #: the other phrase-applicable tools (FR-ADM-24), each called with the
+    #: operator's scope (FR-GRV-03). None unwired.
+    entity_hub: Any = None
+    impact: Any = None
+    trace: Any = None
     #: The code layer, read-only for the queue view (specs/010-cross-repo-
     #: facts): the console's role cannot write facts or decisions, and the
     #: review routes only read the queue and enqueue decisions (FR-COR-02).
@@ -697,6 +703,98 @@ def build_app(
             }
         )
 
+    # -- the search page's other tool copies (FR-ADM-24) ------------------------
+    # `kb_entity`, `kb_impact` and `kb_trace`, asked with the page's one phrase.
+    # The tool's own payload comes back as returned -- a structured not-found
+    # IS the tool's answer for a phrase nothing knows, so it travels as the
+    # payload, not as an HTTP error; only a malformed request is refused.
+
+    def _phrase(payload: Mapping[str, Any], name: str) -> str:
+        value = payload.get(name)
+        if not isinstance(value, str) or not value.strip():
+            raise InvalidRequest(f"{name} must be a non-empty string")
+        return value.strip()
+
+    def _bounded_int(payload: Mapping[str, Any], name: str) -> int | None:
+        value = payload.get(name)
+        if value is None:
+            return None
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise InvalidRequest(f"{name} must be a number")
+        return value
+
+    async def entity(request: Request) -> Response:
+        if services.entity_hub is None:
+            return _error(503, "entity_unavailable", "the entity hub is not wired")
+        name = _phrase(await _body(request), "name")
+        hub = services.entity_hub.execute(name, caller=Caller.operator_tool())
+        if hub is None:
+            # The tool's own not-found answer, verbatim: the page shows what
+            # the tool returns, and for a name the catalog does not know that
+            # is this dict.
+            return _json(
+                {
+                    "error": {
+                        "type": "not_found",
+                        "message": (
+                            f"the catalog does not know {name!r}; try kb_search with the "
+                            "question as the user phrased it"
+                        ),
+                    }
+                }
+            )
+        return _json(
+            {
+                "name": hub.name,
+                "normalized": hub.normalized,
+                "aliases": list(hub.aliases),
+                "entry_count": hub.entry_count,
+                "source_count": hub.source_count,
+                "facets": [
+                    {
+                        "source_id": facet.source_id,
+                        "owner_team": facet.owner_team,
+                        "entries": [
+                            {"id": e.id, "title": dict(e.title), "fetch": e.fetch}
+                            for e in facet.entries
+                        ],
+                    }
+                    for facet in hub.facets
+                ],
+            }
+        )
+
+    async def impact(request: Request) -> Response:
+        if services.impact is None:
+            return _error(503, "impact_unavailable", "the impact walk is not wired")
+        payload = await _body(request)
+        target = _phrase(payload, "target")
+        answers = services.impact.execute(
+            target,
+            caller=Caller.operator_tool(),
+            depth=_bounded_int(payload, "depth"),
+            limit=_bounded_int(payload, "limit"),
+        )
+        return _json(answers.tool_payload())
+
+    async def trace(request: Request) -> Response:
+        if services.trace is None:
+            return _error(503, "trace_unavailable", "the trace walk is not wired")
+        payload = await _body(request)
+        start = _phrase(payload, "start")
+        direction = payload.get("direction")
+        if direction is not None and not isinstance(direction, str):
+            raise InvalidRequest("direction must be a string")
+        try:
+            answers = services.trace.execute(
+                start, caller=Caller.operator_tool(), direction=direction or "downstream"
+            )
+        except ValueError as exc:
+            # As over the MCP door: a direction that is not a direction is the
+            # tool's structured bad_argument, not a transport failure.
+            return _json({"error": {"type": "bad_argument", "message": str(exc)}})
+        return _json(answers.tool_payload())
+
     # -- the graph view (specs/009-knowledge-graph) ---------------------------
     # Read-only by design (FR-GRV-04): every route is a GET, the console's
     # database role cannot write the graph tables, and there is no route that
@@ -1196,6 +1294,9 @@ def build_app(
         Route("/api/issues", api(issues)),
         Route("/api/gaps", api(gaps)),
         Route("/api/search", api(search), methods=["POST"]),
+        Route("/api/entity", api(entity), methods=["POST"]),
+        Route("/api/impact", api(impact), methods=["POST"]),
+        Route("/api/trace", api(trace), methods=["POST"]),
         Route("/api/graph/top", api(graph_top)),
         Route("/api/graph/nodes/{entry_id}", api(graph_node)),
         Route("/api/graph/nodes/{entry_id}/relations", api(graph_relations)),

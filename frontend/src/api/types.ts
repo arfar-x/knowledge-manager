@@ -399,6 +399,22 @@ export type SearchRequest = {
   limit?: number;
 };
 
+// -- the search page's other tool copies (FR-ADM-24) -------------------------
+// What `kb_entity`, `kb_impact` and `kb_trace` hand back: their own payloads,
+// structured not-found and bad-argument answers included -- the page's whole
+// job is to show the operator what an agent would be given. The raw payload
+// is the exhibit; the one-line summary reads only these fields.
+
+export interface ToolPayload {
+  error?: { type: string; message: string };
+  name?: string;
+  entry_count?: number;
+  source_count?: number;
+  direction?: string;
+  targets?: unknown[];
+  hops?: unknown[];
+}
+
 // -- the review queue (specs/010-cross-repo-facts) --------------------------------
 // Inferred facts waiting for a human decision, with the decision that still
 // applies to each one. The console never writes generated data: a decision is

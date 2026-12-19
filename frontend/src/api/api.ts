@@ -22,6 +22,7 @@ import type {
   SourcesResponse,
   SyncMode,
   SyncRequestView,
+  ToolPayload,
   Gap,
   GraphTopResponse,
   GraphNodeResponse,
@@ -72,6 +73,11 @@ export const api = {
   issues: () => get<IssuesResponse>('/api/issues'),
   gaps: (limit = 50) => get<{ gaps: Gap[] }>(`/api/gaps${query({ limit })}`),
   search: (body: SearchRequest) => post<SearchResponse>('/api/search', body),
+  // The search page's copies of the other phrase-applicable tools
+  // (FR-ADM-24): the page shows each tool's own payload back.
+  entity: (body: { name: string }) => post<ToolPayload>('/api/entity', body),
+  impact: (body: { target: string }) => post<ToolPayload>('/api/impact', body),
+  trace: (body: { start: string }) => post<ToolPayload>('/api/trace', body),
   check: () => post<CheckResponse>('/api/check'),
 
   requestSync: (body: { source_id: string; mode: SyncMode; dry_run: boolean; force: boolean }) =>
