@@ -99,6 +99,35 @@ describe('GraphView', () => {
     expect(navigate).toHaveBeenCalledWith('graph', LEDGER);
   });
 
+  // Covers: FR-GRV-02
+  it('draws one node per document when parallel claims point at the same neighbour', async () => {
+    const relations =
+      routes()[`GET /api/graph/nodes/${encodeURIComponent(GATEWAY)}/relations`]!;
+    const claim = (kind: string, position: number) => ({
+      kind,
+      direction: 'out',
+      other: { id: LEDGER, title: { en: 'Refund ledger' }, fetch: null },
+      prov_entry_id: GATEWAY,
+      prov_position: position,
+      prov_excerpt: null,
+    });
+    mockFetch({
+      ...routes(),
+      [`GET /api/graph/nodes/${encodeURIComponent(GATEWAY)}/relations`]: {
+        body: {
+          ...relations.body,
+          neighbors: [claim('depends_on', 1), claim('related_to', 2)],
+        },
+      },
+    });
+    view(GATEWAY);
+    const svg = await screen.findByRole('img', { name: 'one-hop relation graph' });
+    // The document appears once on the ring, carrying both claims -- drawing
+    // it per claim put the same node on the ring twice.
+    expect(within(svg).getAllByText('Refund ledger')).toHaveLength(1);
+    expect(within(svg).getByText('→ depends_on, related_to')).toBeInTheDocument();
+  });
+
   it('paginates the top nodes', async () => {
     const nodes = Array.from({ length: 12 }, (_, i) => ({
       entry_id: `confluence-eng:${i}`,

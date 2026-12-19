@@ -66,6 +66,27 @@ function settle(neighbors: GraphNeighbor[]): Placed[] {
   });
 }
 
+/** One entry per document. The API returns one neighbour per claim, and a
+ *  pair of documents can carry several claims between them; drawing those as
+ *  separate circles put the same document on the ring twice, under one React
+ *  key. The kinds join into a single label; the first claim's direction draws
+ *  the line (a same-pair in/out split this fine is not worth a second line). */
+function mergedNeighbors(neighbors: GraphNeighbor[]): GraphNeighbor[] {
+  const merged: GraphNeighbor[] = [];
+  const at = new Map<string, number>();
+  for (const neighbor of neighbors) {
+    const seen = at.get(neighbor.other.id);
+    if (seen === undefined) {
+      at.set(neighbor.other.id, merged.length);
+      merged.push({ ...neighbor });
+    } else {
+      const prev = merged[seen]!;
+      if (!prev.kind.split(', ').includes(neighbor.kind)) prev.kind += `, ${neighbor.kind}`;
+    }
+  }
+  return merged;
+}
+
 /** Rough text width: CJK glyphs run about twice as wide as latin ones. */
 function textWidth(text: string): number {
   let w = 0;
@@ -92,9 +113,10 @@ export interface GraphLayout {
  * test can hold the layout to its no-overlap promise without a browser.
  */
 export function layoutGraph(neighbors: GraphNeighbor[], centerTitle: string): GraphLayout {
-  const shown = neighbors.slice(0, SHOWN);
+  const merged = mergedNeighbors(neighbors);
+  const shown = merged.slice(0, SHOWN);
   const placed = settle(shown);
-  const hidden = neighbors.length - shown.length;
+  const hidden = merged.length - shown.length;
 
   // Node labels: radially outside the circle, anchored by which side they sit
   // on, so the edge line from the centre never runs through the text.
@@ -386,7 +408,7 @@ export function ForceGraph({
       </svg>
       {layout.hidden > 0 ? (
         <p className="mt-1 text-center text-[11px] text-slate-500">
-          +{layout.hidden} more relation{layout.hidden === 1 ? '' : 's'} not drawn.
+          +{layout.hidden} more document{layout.hidden === 1 ? '' : 's'} not drawn.
         </p>
       ) : null}
     </div>
