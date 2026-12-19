@@ -36,6 +36,7 @@ export interface SourceForm {
   jql: string;
   baseUrl: string;
   tokenEnv: string;
+  group: string;
   projects: ProjectForm[];
   storeRaw: boolean;
   maxBytes: string;
@@ -62,6 +63,7 @@ export function blankForm(kind: SourceKind): SourceForm {
     jql: '',
     baseUrl: '',
     tokenEnv: 'GITLAB_TOKEN',
+    group: '',
     projects: [],
     storeRaw: false, // never on by default: it shares the text with every catalog user
     maxBytes: '',
@@ -98,6 +100,7 @@ export function formFromCard(card: SourceCard): SourceForm {
   form.jql = String(s.jql ?? '');
   form.baseUrl = String(s.base_url ?? '');
   form.tokenEnv = String(s.token_env ?? 'GITLAB_TOKEN');
+  form.group = String(s.group ?? '');
   const graph = s.graph as { kinds?: unknown; entity_types?: unknown } | undefined;
   form.graphKinds = joined(graph?.kinds);
   form.graphEntities = joined(graph?.entity_types);
@@ -175,6 +178,8 @@ export function formToConfig(form: SourceForm, mode: 'create' | 'update'): Recor
     case 'gitlab':
       config.base_url = form.baseUrl.trim();
       config.token_env = form.tokenEnv.trim();
+      // null when empty: the server reads it as "clear it" (FR-ADM-28).
+      config.group = form.group.trim() || null;
       config.projects = form.projects.map((p) => ({
         path: p.path.trim(),
         ...(p.ref.trim() ? { ref: p.ref.trim() } : {}),
@@ -216,6 +221,7 @@ export function problems(form: SourceForm, mode: 'create' | 'update'): string[] 
   if (form.kind === 'gitlab') {
     if (!form.baseUrl.trim()) found.push('Give the GitLab base URL.');
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(form.tokenEnv.trim())) found.push('The token setting is the NAME of an environment variable (like GITLAB_TOKEN), never the token itself.');
+    if (!form.group.trim() && !form.projects.length) found.push('Name a group whose projects are expanded, or at least one project -- with neither, nothing syncs.');
     if (form.projects.some((p) => !p.path.trim())) found.push('Every project needs its path.');
   }
   if (form.maxBytes.trim() && !(Number(form.maxBytes) >= 1024)) found.push('The text cap must be a number of at least 1024 bytes.');

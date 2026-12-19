@@ -129,3 +129,18 @@ describe('problems', () => {
     expect(problems({ ...blankForm('jira'), jql: 'x' }, 'update')).toEqual([]);
   });
 });
+
+describe('a gitlab group', () => {
+  it('is read, sent, cleared when emptied, and asked for when nothing would sync', () => {
+    // Covers: FR-ADM-28
+    const form = formFromCard(card({ kind: 'gitlab', settings: { group: 'team/platform' } }));
+    expect(form.group).toBe('team/platform');
+    expect(formToConfig({ ...form, id: 'g' }, 'update')).toMatchObject({ group: 'team/platform' });
+    form.group = '';
+    // Empty goes as null -- the server reads it as "clear it"; on create the
+    // key is dropped entirely, as with every other empty setting.
+    expect(formToConfig(form, 'update')).toMatchObject({ group: null });
+    expect(formToConfig({ ...blankForm('gitlab'), id: 'g' }, 'create')).not.toHaveProperty('group');
+    expect(problems({ ...blankForm('gitlab'), id: 'g', baseUrl: 'https://gl' }, 'create').join(' ')).toMatch(/group whose projects/);
+  });
+});

@@ -17,6 +17,7 @@ export function describeSettings(source: SourceCard): [string, string][] {
       break;
     case 'gitlab': {
       rows.push(['Base URL', String(s.base_url ?? '—')]);
+      if (s.group) rows.push(['Group', String(s.group)]);
       const projects = (s.projects as { path: string }[] | undefined) ?? [];
       rows.push(['Projects', projects.map((p) => p.path).join(', ') || '—']);
       break;

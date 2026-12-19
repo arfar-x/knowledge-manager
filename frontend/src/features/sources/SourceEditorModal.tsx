@@ -167,6 +167,9 @@ export function SourceEditorModal({ source, data, onPreview, onClose }: Props) {
               <Field id="tokenenv" title="Token variable" hint="The NAME of the environment variable that holds a read-only token — never the token itself. The value lives in .env.">
                 <input id="tokenenv" className={`${input} font-mono`} value={form.tokenEnv} onChange={(e) => set('tokenEnv', e.target.value)} />
               </Field>
+              <Field id="group" title="Group" hint="A group whose projects are expanded at sync time — subgroups included, archived projects left out. Projects listed below win over the group's own. Leave empty to sync explicit projects only.">
+                <input id="group" className={`${input} font-mono`} value={form.group} onChange={(e) => set('group', e.target.value)} placeholder="group-or-subgroup/path" autoComplete="off" />
+              </Field>
               <Projects form={form} onChange={(projects) => set('projects', projects)} />
             </>
           ) : null}
