@@ -126,7 +126,12 @@ services:
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
-    mem_limit: 512m
+    # Code indexing is the heavy path: the extractor's parent peaked at
+    # ~235m on a 15k-node repo, the graphify child at ~170m, plus the
+    # scheduler's own footprint. A backlog tick that indexed 20 repos at
+    # once died near this cgroup's 512m limit; 4g leaves headroom for the
+    # worst observed case (a 127m archive among many changed repos).
+    mem_limit: 4g
 
   # Operator commands: sync, discover, override, status, check.
   #   docker compose run --rm kb-cli check
