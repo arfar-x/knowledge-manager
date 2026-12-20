@@ -303,7 +303,7 @@ def test_the_description_names_the_catalogs_languages():
 def test_the_graph_tools_schemas_tell_a_model_how_to_call_them(tools):
     # Covers: FR-MCP-02
     entity = tools["kb_entity"]
-    assert set(entity.parameters["properties"]) == {"name"}
+    assert set(entity.parameters["properties"]) == {"name", "limit"}
     assert entity.parameters["required"] == ["name"]
     related = tools["kb_related"]
     assert set(related.parameters["properties"]) == {"id", "kinds", "limit", "offset"}
@@ -312,6 +312,7 @@ def test_the_graph_tools_schemas_tell_a_model_how_to_call_them(tools):
     # and that neighbours are claims to verify, not live facts.
     assert "FIRST call" in entity.description
     assert "kb_search" in entity.description  # the not-found way out
+    assert "limit" in entity.description  # the way out of a sampled facet
     assert "before relying on a claim" in related.description
     # The paging way past the cap is named in the description (FR-REL-13).
     assert "next_offset" in related.description
@@ -324,6 +325,9 @@ def test_kb_entity_returns_one_hub_with_the_next_call_to_make(app):
     assert payload["source_count"] == 1
     facet = payload["facets"][0]
     assert facet["source_id"] == "confluence-eng"
+    assert facet["entry_count"] == 1
+    # A one-entry hub is whole, not sampled (FR-GRP-07).
+    assert payload["truncated"] is False
     entry = facet["entries"][0]
     assert entry["id"] == REFUNDS.id
     assert entry["fetch"] == {"tool": "confluence_get_page", "args": {"page_id": "1"}}

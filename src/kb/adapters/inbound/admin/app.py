@@ -753,10 +753,15 @@ def build_app(
                 "aliases": list(hub.aliases),
                 "entry_count": hub.entry_count,
                 "source_count": hub.source_count,
+                # The page shows what the tool returns, sample flags included
+                # (FR-ADM-24, FR-GRP-07). The console asks no filters, so the
+                # sample is the tool's default.
+                "truncated": hub.truncated,
                 "facets": [
                     {
                         "source_id": facet.source_id,
                         "owner_team": facet.owner_team,
+                        "entry_count": facet.entry_count,
                         "entries": [
                             {"id": e.id, "title": dict(e.title), "fetch": e.fetch}
                             for e in facet.entries

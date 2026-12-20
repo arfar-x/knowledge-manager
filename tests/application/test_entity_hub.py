@@ -1,12 +1,12 @@
-"""The entity hub over the port: facets, fetch hints, counts, and the
-fail-closed visibility rule (FR-GRP-01…06, NFR-GRP-01)."""
+"""The entity hub over the port: facets, fetch hints, counts, the sampled
+listing, and the fail-closed visibility rule (FR-GRP-01…07, NFR-GRP-01)."""
 
 from __future__ import annotations
 
 import inspect
 from datetime import datetime, timezone
 
-from kb.application.use_cases.entity_hub import EntityHub
+from kb.application.use_cases.entity_hub import FACET_SAMPLE, EntityHub
 from kb.domain.entry import Entry, EntryType, Location, fetch_hint_for
 from kb.domain.text import normalize
 from kb.domain.visibility import Caller, SourceAccess
@@ -155,3 +155,37 @@ def test_facets_carry_counts_so_a_thin_facet_can_be_weighed():
     for facet in result.facets:
         assert facet.entry_count == len(facet.entries)
     assert result.entry_count == sum(f.entry_count for f in result.facets)
+
+
+def test_a_common_name_samples_its_facets_and_says_so():
+    # Covers: FR-GRP-07
+    # Eight pages share the keyword "project x" in one source: the hub
+    # samples the facet, keeps the true count, and flags the sample --
+    # an orientation call must not cost a catalogue listing.
+    pages = tuple(
+        Entry(
+            id=f"confluence-eng:{20 + n}",
+            type=EntryType.DOC,
+            title={"en": f"Project X page {n}"},
+            keywords=("project x",),
+            location=Location(
+                kind="confluence", ref={"page_id": str(20 + n)}, url=f"https://wiki/{20 + n}"
+            ),
+            source_id="confluence-eng",
+        )
+        for n in range(8)
+    )
+    _, hub = _hub(**{p.id: p for p in pages})
+    result = hub.execute("project x")
+    assert result is not None
+    facet = next(f for f in result.facets if f.source_id == "confluence-eng")
+    assert facet.entry_count == 8  # the truth, not the sample
+    assert len(facet.entries) == FACET_SAMPLE
+    assert result.truncated is True
+    # The model can ask for more; the pool is the ceiling.
+    bigger = hub.execute("project x", limit=8)
+    assert len(next(f for f in bigger.facets if f.source_id == "confluence-eng").entries) == 8
+    assert bigger.truncated is False
+    # A small hub is not truncated: count and sample agree.
+    small = _hub()[1].execute("project x")
+    assert small.truncated is False

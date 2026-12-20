@@ -204,6 +204,7 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered. Statuses:
 | FR-GRP-04 | The hub MUST be assembled from stored catalog data alone: no model call and no network fetch at question time. | done |
 | FR-GRP-05 | The hub MUST contain only entries the caller can see; facets from invisible sources MUST NOT appear; an entity with no visible entry MUST read as not-found, indistinguishable from a nonexistent entity. | done |
 | FR-GRP-06 | The hub MUST report what it aggregated — entry and source counts per facet — so a caller can weigh a thin facet. | done |
+| FR-GRP-07 | The hub MUST be an orientation call, not a catalogue listing: each facet MUST carry at most a bounded sample of its entries by default (five, or the caller's `limit`), MUST report the facet's true match count, and the hub MUST flag when any facet was sampled — a hub for a common name must not cost thousands of tokens. The optional `limit` argument raises the sample, capped by the candidate pool. | done |
 
 ### Chunks — `FR-CHK`
 

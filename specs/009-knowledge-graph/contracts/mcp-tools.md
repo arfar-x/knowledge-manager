@@ -21,6 +21,7 @@ Answers "what is X?" — the anchor question.
 | Argument | Type | Required | Notes |
 |---|---|---|---|
 | `name` | string | yes | The thing to ask about — a project, system, product, topic or term, as the asker phrased it. |
+| `limit` | integer | no | Maximum entries per facet; the candidate pool caps regardless (FR-GRP-07). |
 
 Returns one entity hub: the resolved name, its aliases, and the facets of
 entries describing it, grouped by source and owning team — each entry with
@@ -28,6 +29,12 @@ its title, its counts, and its fetch hint under search's contract
 (FR-GRP-01, FR-GRP-02, FR-GRP-06). Assembled from stored data alone; no
 model call at question time (FR-GRP-04). An entity with no visible entry
 reads not-found, indistinguishable from a nonexistent one (FR-GRP-05).
+
+The hub is an orientation call, not a catalogue listing (FR-GRP-07): each
+facet carries a bounded sample of its entries by default, the facet's
+`entry_count` says how many matched in total, and the hub's `truncated`
+flags when any facet was sampled. `limit` raises the sample when the full
+list is genuinely needed.
 
 The description tells the agent: use this to ask about one thing; a
 not-found here means the catalog does not know the name — try `kb_search`

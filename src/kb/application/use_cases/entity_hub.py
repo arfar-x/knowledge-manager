@@ -1,4 +1,4 @@
-"""Answer "what is X?" -- the entity hub (FR-GRP-01…06).
+"""Answer "what is X?" -- the entity hub (FR-GRP-01…07).
 
 The anchor question, from stored data alone: the question is normalized
 through the same normalization search uses (FR-GRP-03), matched against the
@@ -38,6 +38,11 @@ MAX_QUERY_CHARS = 500
 #: keyword carries is not ranked out before matching sees it.
 CANDIDATE_LIMIT = 100
 
+#: The sample a facet carries by default (FR-GRP-07): the hub is an
+#: orientation call, not a catalogue listing -- the rest of a facet is one
+#: `limit` away, and the facet's entry_count says what is behind the sample.
+FACET_SAMPLE = 5
+
 
 class FacetEntry(BaseModel):
     """One entry of a facet: what it is, and the call that reads it."""
@@ -56,11 +61,10 @@ class Facet(BaseModel):
 
     source_id: str
     owner_team: str | None = None
+    #: How many entries matched in this facet, before the sample -- the
+    #: truth the sample is drawn from (FR-GRP-06, FR-GRP-07).
+    entry_count: int
     entries: tuple[FacetEntry, ...] = ()
-
-    @property
-    def entry_count(self) -> int:
-        return len(self.entries)
 
 
 class EntityHubResult(BaseModel):
@@ -84,17 +88,26 @@ class EntityHubResult(BaseModel):
     def source_count(self) -> int:
         return len(self.facets)
 
+    @property
+    def truncated(self) -> bool:
+        """True when any facet carried only a sample of its matches
+        (FR-GRP-07): counts stay truthful, the listing stays bounded."""
+        return any(facet.entry_count > len(facet.entries) for facet in self.facets)
+
 
 class EntityHub:
     def __init__(self, store: EntryStore) -> None:
         self._store = store
 
-    def execute(self, name: str, *, caller: Caller | None = None) -> EntityHubResult | None:
+    def execute(
+        self, name: str, *, limit: int | None = None, caller: Caller | None = None
+    ) -> EntityHubResult | None:
         """The hub for one question, or None when nothing visible names it --
         the same answer a nonexistent entity gets (FR-GRP-05)."""
         normalized = normalize(name or "")[:MAX_QUERY_CHARS]
         if not normalized:
             return None
+        sample = min(limit or FACET_SAMPLE, CANDIDATE_LIMIT)
 
         # Candidate search is the catalog's own visibility-filtered ranking:
         # an entry the caller cannot see is never a candidate, so no facet
@@ -146,7 +159,12 @@ class EntityHub:
                 )
             )
         facets = tuple(
-            Facet(source_id=key[0], owner_team=key[1], entries=tuple(grouped[key]))
+            Facet(
+                source_id=key[0],
+                owner_team=key[1],
+                entry_count=len(grouped[key]),
+                entries=tuple(grouped[key][:sample]),
+            )
             for key in order
         )
         return EntityHubResult(name=name, normalized=normalized, aliases=tuple(aliases), facets=facets)

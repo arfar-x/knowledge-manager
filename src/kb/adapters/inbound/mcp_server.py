@@ -114,6 +114,11 @@ to (aliases), and facets of the entries describing it, grouped by source and
 owning team. Every facet entry carries a `fetch` field naming the call that
 reads the real document -- follow it before answering from a summary.
 
+Facets list a bounded sample of their entries; a facet's `entry_count` says
+how many matched in total and `truncated` flags when a facet was sampled.
+Pass `limit` for a larger sample, or refine with `kb_search` when you need
+specifics.
+
 Use this as the FIRST call when the question is about one named thing; it
 needs no search before it. A not-found result means the catalog does not
 know that name -- try `kb_search` with the question as the user phrased it.
@@ -282,12 +287,14 @@ def build_app(
         }
 
     @app.tool(description=ENTITY_DESCRIPTION)
-    def kb_entity(name: str) -> dict[str, Any]:
+    def kb_entity(name: str, limit: int | None = None) -> dict[str, Any]:
         """What the catalog holds about one thing, by name.
 
         Args:
             name: The thing to ask about -- a project, system, product,
                 topic or term, as the asker phrased it.
+            limit: Maximum entries per facet (default a bounded sample);
+                each facet's entry_count says how many matched in total.
 
         Returns the entity hub: resolved name, aliases, and facets of
         entries grouped by source and owning team, each with its title and
@@ -296,7 +303,7 @@ def build_app(
         question as the user phrased it.
         """
         try:
-            hub = container.entity_hub.execute(name, caller=caller())
+            hub = container.entity_hub.execute(name, limit=limit, caller=caller())
         except Exception as exc:  # database down, connection dropped, ...
             logger.exception("kb_entity failed")
             return {"error": {"type": "catalog_unavailable", "message": str(exc).strip()}}
@@ -316,10 +323,15 @@ def build_app(
             "aliases": list(hub.aliases),
             "entry_count": hub.entry_count,
             "source_count": hub.source_count,
+            # The hub is an orientation call: facets carry a bounded sample
+            # and the true counts, so a common name costs a page, not a
+            # catalogue (FR-GRP-07).
+            "truncated": hub.truncated,
             "facets": [
                 {
                     "source_id": facet.source_id,
                     "owner_team": facet.owner_team,
+                    "entry_count": facet.entry_count,
                     "entries": [
                         {"id": e.id, "title": dict(e.title), "fetch": e.fetch}
                         for e in facet.entries
