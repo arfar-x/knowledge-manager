@@ -80,7 +80,13 @@ SELECT s.entry_id,
             AND ((cardinality(v.roles) > 0 AND v.roles && %(roles)s::text[])
               OR (cardinality(v.roles) = 0
                   AND (cardinality(v.groups) = 0 OR v.groups && %(groups)s::text[])))))
-   AND (t.term %%> s.haystack OR s.haystack LIKE '%%' || t.term || '%%')
+   -- The trigram comparison must run in the documented direction: the term is
+   -- the pattern, the haystack the text being searched. The commutator form
+   -- (term on the left with the percent-greater operator) silently compares
+   -- the wrong way round, scores near zero for any real entry, and leaves
+   -- only the LIKE branch doing the work -- so near-misses and misspellings
+   -- never match.
+   AND (t.term <%% s.haystack OR s.haystack LIKE '%%' || t.term || '%%')
  GROUP BY s.entry_id
 HAVING SUM({TITLE_WEIGHT} * word_similarity(t.term, s.title_norm)
          + {KEYWORD_WEIGHT} * word_similarity(t.term, s.keywords_norm)

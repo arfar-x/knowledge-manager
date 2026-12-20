@@ -248,6 +248,7 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered. Statuses:
 | FR-SRCH-08 | Queries MUST be de-duplicated and length-bounded before reaching the store. | done |
 | FR-SRCH-09 | Search MUST NOT call a model or make a network request. | done |
 | FR-SRCH-10 | Matching MUST weight a term found in an entry's title above one in its keywords, above one in its summary, and MUST additionally reward an exact substring match — product names, identifiers and error strings match literally or not at all. | done |
+| FR-SRCH-11 | A term that only *nearly* matches — a misspelling, an inflected form — MUST still reach its entry: fuzzy (trigram) matching MUST run in the pattern-is-the-query direction, not the commutator. | done |
 
 ### Reconciliation and freshness — `FR-REC`
 

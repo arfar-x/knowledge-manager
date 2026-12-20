@@ -113,6 +113,16 @@ def test_a_term_in_the_title_outranks_the_same_term_in_a_summary(catalog):
     assert ranked.index(GLOSSARY.id) < ranked.index(ONBOARDING.id)
 
 
+def test_a_misspelled_term_still_reaches_its_entry(catalog):
+    # Covers: FR-SRCH-11
+    # "reconcilation" is not a substring of "reconciliation" anywhere in the
+    # fixture, so the LIKE branch cannot return it -- only the trigram
+    # similarity can. This is the one search behavior the fakes and the
+    # exact-word tests structurally cannot exercise.
+    ranked = catalog.search(normalize("reconcilation"), caller=ANYONE)
+    assert REFUNDS.id in ranked
+
+
 def test_results_are_filtered_by_type_and_tag_and_limited(catalog):
     # Covers: FR-SRCH-03
     assert catalog.search(normalize("refund"), types=[EntryType.TERM], caller=ANYONE) == [GLOSSARY.id]
