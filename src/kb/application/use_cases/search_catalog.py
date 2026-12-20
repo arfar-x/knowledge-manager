@@ -48,15 +48,25 @@ class SearchHit(BaseModel):
     def fetch_hint(self) -> dict[str, Any] | None:
         return fetch_hint_for(self.entry.id, self.entry.location, has_content=self.has_content)
 
-    def tool_payload(self) -> dict[str, Any]:
+    def tool_payload(
+        self, *, include_summary: bool = False, language: str | None = None
+    ) -> dict[str, Any]:
         """The payload `kb_search` hands back, and the only definition of it:
         the console's search shows an operator exactly what a tool call returns
-        (FR-ADM-24), so both doors project through this one method."""
-        return {
+        (FR-ADM-24), so both doors project through this one method.
+
+        Lean by default (FR-SRCH-12): summary text comes back only when the
+        caller asks for it. `language` narrows the title to one language where
+        the entry has one (FR-SRCH-13) and otherwise keeps every language the
+        entry has, so a narrow request never blanks out the title.
+        """
+        titles = dict(self.entry.title)
+        if language and language in titles:
+            titles = {language: titles[language]}
+        payload: dict[str, Any] = {
             "id": self.entry.id,
             "type": self.entry.type.value,
-            "title": dict(self.entry.title),
-            "summary": dict(self.entry.summary),
+            "title": titles,
             "owner_team": self.entry.owner_team,
             "tags": list(self.entry.tags),
             "url": self.entry.location.url,
@@ -66,6 +76,9 @@ class SearchHit(BaseModel):
             "fetch": self.fetch_hint,
             "stale": self.stale,
         }
+        if include_summary:
+            payload["summary"] = dict(self.entry.summary)
+        return payload
 
 
 class SearchResult(BaseModel):

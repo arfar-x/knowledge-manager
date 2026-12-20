@@ -179,8 +179,10 @@ kb-scheduler` shows it working.
 Point any MCP client that speaks streamable HTTP at `http://127.0.0.1:8322/mcp`.
 It gets four read-only tools. `kb_search` takes the question twice -- as the user
 wrote it (`queries`) and rewritten in the catalog's language
-(`catalog_queries`, required) -- and returns hits with a `fetch` field naming the
-tool and arguments that read the real document. `kb_get` returns everything the
+(`catalog_queries`, required) -- and returns lean hits with a `fetch` field
+naming the tool and arguments that read the real document; a hit carries no
+summary unless the client asks for one (`include_summary`). `kb_get` returns
+everything the
 catalog knows about one entry and, for a source that keeps text, the document
 itself page by page. `kb_entity` answers "what is X?" -- one named thing's
 aliases and the entries describing it, grouped by source -- from stored data

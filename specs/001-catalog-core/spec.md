@@ -249,6 +249,8 @@ defined in RFC 2119. Ids are permanent: never reused or renumbered. Statuses:
 | FR-SRCH-09 | Search MUST NOT call a model or make a network request. | done |
 | FR-SRCH-10 | Matching MUST weight a term found in an entry's title above one in its keywords, above one in its summary, and MUST additionally reward an exact substring match — product names, identifiers and error strings match literally or not at all. | done |
 | FR-SRCH-11 | A term that only *nearly* matches — a misspelling, an inflected form — MUST still reach its entry: fuzzy (trigram) matching MUST run in the pattern-is-the-query direction, not the commutator. | done |
+| FR-SRCH-12 | A search hit MUST carry no summary text by default: a hit is a lean pointer — identity, title, tags, url, fetch hint, stale flag. The caller opts summaries back in with `include_summary`, and the tool's description MUST give the model the escalation path — refine the query, read the top candidate with `kb_get`, or ask for summaries — so lean hits never dead-end the agent. | done |
+| FR-SRCH-13 | `kb_search` MUST accept an optional `language`: when given, a hit's title narrows to that language where the entry has one, and keeps every language the entry has where it does not; when omitted, titles come in every language the entry has. | done |
 
 ### Reconciliation and freshness — `FR-REC`
 

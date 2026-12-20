@@ -1099,14 +1099,14 @@ def test_console_search_returns_exactly_what_the_tool_returns(search_client):
     response = client.post("/api/search", json=SEARCH_ARGUMENTS, headers=CSRF)
     assert response.status_code == 200
     # The payload spelled out here, not copied from the code: the tool's own
-    # shape is the promise, hit for hit and field for field.
+    # shape is the promise, hit for hit and field for field. Lean by default:
+    # no summary unless the call asks for one (FR-SRCH-12).
     assert response.json() == {
         "hits": [
             {
                 "id": "confluence-eng:7",
                 "type": "doc",
                 "title": {"en": "Refund ledger design notes"},
-                "summary": {"en": "How credits are returned to a payer."},
                 "owner_team": None,
                 "tags": ["payments"],
                 "url": "https://wiki/7",

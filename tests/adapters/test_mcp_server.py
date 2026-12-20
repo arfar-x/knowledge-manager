@@ -90,10 +90,12 @@ def test_exactly_the_read_only_tools_are_exposed(tools):
 
 
 def test_the_tool_schemas_tell_a_model_how_to_call_them(tools):
-    # Covers: FR-MCP-02
+    # Covers: FR-MCP-02, FR-SRCH-12
     search = tools["kb_search"]
     parameters = search.parameters["properties"]
-    assert set(parameters) == {"queries", "catalog_queries", "types", "tags", "limit"}
+    assert set(parameters) == {
+        "queries", "catalog_queries", "types", "tags", "limit", "include_summary", "language",
+    }
     assert parameters["queries"]["type"] == "array", "several queries in one call"
     assert search.parameters["required"] == ["queries", "catalog_queries"]
     # The instructions that make this work have to reach the model, not just
@@ -103,6 +105,9 @@ def test_the_tool_schemas_tell_a_model_how_to_call_them(tools):
     assert "language" in search.description.lower()
     assert "fetch" in search.description and "pointer, not a source" in search.description
     assert "language" in INSTRUCTIONS.lower()
+    # The escalation path out of lean hits: paid once, in the description,
+    # never in a response.
+    assert "include_summary" in search.description and "kb_get" in search.description
 
 
 def test_search_returns_hits_with_the_next_call_to_make(app):
@@ -113,6 +118,26 @@ def test_search_returns_hits_with_the_next_call_to_make(app):
     assert hit["fetch"] == {"tool": "confluence_get_page", "args": {"page_id": "1"}}
     assert hit["stale"] is False
     assert "body" not in hit and "content" not in hit, "the catalog never hands back document text"
+
+
+def test_search_hits_carry_no_summary_unless_the_model_asks(app):
+    # Covers: FR-SRCH-12
+    lean = call(app, "kb_search", queries=["refund retries"], catalog_queries=["refund retries"])
+    assert "summary" not in lean["hits"][0]
+    rich = call(
+        app, "kb_search", queries=["refund retries"], catalog_queries=["refund retries"],
+        include_summary=True,
+    )
+    assert rich["hits"][0]["summary"] == {"en": "How refund retries are handled."}
+
+
+def test_the_language_argument_narrows_the_title(app):
+    # Covers: FR-SRCH-13
+    payload = call(
+        app, "kb_search", queries=["refund retries"], catalog_queries=["refund retries"],
+        language="en",
+    )
+    assert payload["hits"][0]["title"] == {"en": "Payment reconciliation"}
 
 
 def test_search_reports_an_empty_catalog_rather_than_failing(app):

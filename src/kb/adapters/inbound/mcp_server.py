@@ -78,6 +78,13 @@ rewritten in {catalog}, including the key terms, names and synonyms you would
 expect in a document). Both are searched and the rankings combined. If the
 user already wrote in {catalog}, repeat the question there. A search without
 `catalog_queries` is refused: a question in another language finds nothing.
+
+Hits are lean pointers -- identity, title, tags and the fetch hint, no
+summaries -- so a search costs little context. If no title picks a winner,
+escalate in order: search again with refined terms, `kb_get` the most likely
+hit, or call again with `include_summary` to read summaries for the top few.
+Pass `language` to narrow titles to one language; leave it out for every
+language the entry has.
 """
 
 
@@ -176,6 +183,8 @@ def build_app(
         types: list[str] | None = None,
         tags: list[str] | None = None,
         limit: int | None = None,
+        include_summary: bool = False,
+        language: str | None = None,
     ) -> dict[str, Any]:
         """Find which documents answer a question.
 
@@ -190,6 +199,11 @@ def build_app(
                 term.
             tags: Optional filter on an entry's tags.
             limit: Maximum number of results.
+            include_summary: Return each hit's summary. Off by default: hits
+                are lean pointers. Ask only when the titles alone cannot pick
+                an answer.
+            language: Return titles in this language only, e.g. "en". Leave
+                out to get every language the entry has.
 
         Returns hits with a `fetch` field naming the tool and arguments that
         read the real document. Always read that document before answering from
@@ -219,7 +233,10 @@ def build_app(
             logger.exception("kb_search failed")
             return {"error": {"type": "catalog_unavailable", "message": str(exc).strip()}}
         return {
-            "hits": [hit.tool_payload() for hit in result.hits],
+            "hits": [
+                hit.tool_payload(include_summary=include_summary, language=language)
+                for hit in result.hits
+            ],
             "queries": list(result.queries),
             "notes": list(result.notes),
         }

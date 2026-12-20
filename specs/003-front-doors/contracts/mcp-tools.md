@@ -26,9 +26,12 @@ Finds which documents answer a question.
 | `types` | list of strings | no | Restrict to these entry types. |
 | `tags` | list of strings | no | Restrict to these tags. |
 | `limit` | integer | no | Maximum hits. |
+| `include_summary` | boolean | no | Return each hit's summary. Off by default: hits are lean pointers, and the description gives the model the escalation path (refine, `kb_get`, or ask for summaries) (FR-SRCH-12). |
+| `language` | string | no | Narrow hit titles to this language; an entry without it keeps every language it has. Omitted: every language the entry has (FR-SRCH-13). |
 
-Returns hits with the entry, its score, whether it is stale, and its fetch
-hint — plus the normalized queries actually searched.
+Returns lean hits -- identity, title, tags, url, the fetch hint and the stale
+flag, no summaries unless `include_summary` is set -- plus the normalized
+queries actually searched.
 
 ## `kb_get`
 

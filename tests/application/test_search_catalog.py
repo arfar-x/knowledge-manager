@@ -178,3 +178,32 @@ def test_long_queries_are_truncated_before_reaching_the_store(search):
     store.search = spy
     catalog.execute(["refund " * 500])
     assert len(seen[0]) <= 500
+
+
+def test_a_hit_is_a_lean_pointer_and_carries_no_summary(search):
+    # Covers: FR-SRCH-12
+    # The token economy of the whole tool: a hit says which document answers
+    # and where, and nothing the model has not asked for.
+    _, catalog = search
+    hit = catalog.execute(["refund retries"]).hits[0]
+    payload = hit.tool_payload()
+    assert "summary" not in payload
+    assert payload["title"]["en"] == "Payment reconciliation"
+    assert payload["fetch"] is not None
+
+
+def test_include_summary_brings_the_summaries_back(search):
+    # Covers: FR-SRCH-12
+    _, catalog = search
+    hit = catalog.execute(["refund retries"]).hits[0]
+    assert hit.tool_payload(include_summary=True)["summary"] == dict(REFUNDS.summary)
+
+
+def test_language_narrows_the_title_and_falls_back_when_the_entry_lacks_it(search):
+    # Covers: FR-SRCH-13
+    _, catalog = search
+    hits = {hit.entry.id: hit for hit in catalog.execute(["refund", "onboarding"]).hits}
+    assert hits[REFUNDS.id].tool_payload(language="en")["title"] == {"en": "Payment reconciliation"}
+    # ONBOARDING has no Persian title: it keeps every language it has, not an
+    # empty title -- a narrower request never blanks out what the model needs.
+    assert hits[ONBOARDING.id].tool_payload(language="fa")["title"] == {"en": "Onboarding"}

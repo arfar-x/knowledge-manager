@@ -375,7 +375,8 @@ export interface SearchHit {
   id: string;
   type: string;
   title: Record<string, string>;
-  summary: Record<string, string>;
+  /** Present only when the call asked for summaries; hits are lean by default. */
+  summary?: Record<string, string>;
   owner_team: string | null;
   tags: string[];
   url: string;
