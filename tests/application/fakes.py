@@ -368,8 +368,9 @@ class FakeGraphStore:
             for entry_id, degree in ranked[:limit]
         )
 
-    def neighbors(self, entry_id: str, *, kinds=None, limit: int, caller):  # noqa: ANN001
+    def neighbors(self, entry_id: str, *, kinds=None, limit: int, offset: int = 0, caller):  # noqa: ANN001
         found: list[Neighbor] = []
+        skipped = 0
         for edge in sorted(self.edges, key=lambda e: (e.kind, e.subject_entry_id, e.object_entry_id)):
             if kinds and edge.kind not in kinds:
                 continue
@@ -384,6 +385,9 @@ class FakeGraphStore:
             if self._visible_entry(edge.subject_entry_id, caller) is None:
                 continue
             if self._visible_entry(other, caller) is None:
+                continue
+            if skipped < offset:  # paging: what earlier pages already served
+                skipped += 1
                 continue
             found.append(Neighbor(edge=edge, direction=direction, other_entry_id=other))
             if len(found) >= limit:

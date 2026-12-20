@@ -106,6 +106,53 @@ def test_a_long_claim_excerpt_is_cut_at_a_word_boundary():
     assert long_text[len(stem)] == " ", "the cut lands on a word boundary"
 
 
+def test_neighbours_page_through_without_gaps_or_duplicates():
+    # Covers: FR-REL-13
+    # Five neighbours, pages of two: walking next_offset reproduces the full
+    # list in the store's one order, and the last page says so by being null.
+    store = FakeEntryStore()
+    store.upsert(GATEWAY)
+    edges = []
+    for n in range(2, 7):
+        other = Entry(
+            id=f"jira-eng:PROJX-{n}",
+            type=EntryType.DOC,
+            title={"en": f"Issue {n}"},
+            location=Location(kind="jira", ref={"issue_key": f"PROJX-{n}"}, url=f"https://jira/{n}"),
+            source_id="jira-eng",
+        )
+        store.upsert(other)
+        edges.append(
+            Edge(
+                kind="depends_on",
+                subject_entry_id=GATEWAY.id,
+                object_entry_id=other.id,
+                prov_entry_id=GATEWAY.id,
+                prov_position=1,
+            )
+        )
+    graph = FakeGraphStore(store)
+    graph.put_edges(GATEWAY.id, edges)
+    related = RelatedContext(store, graph)
+    caller = Caller.operator_tool()
+
+    seen: list[str] = []
+    offset = None
+    for _ in range(10):  # bounded walk: a cycle hangs this test, not a runner
+        page = related.execute(GATEWAY.id, limit=2, offset=offset, caller=caller)
+        seen.extend(neighbor.other["id"] for neighbor in page.neighbors)
+        offset = page.next_offset
+        if offset is None:
+            break
+    assert seen == [f"jira-eng:PROJX-{n}" for n in range(2, 7)]  # store order: by object id
+    # A negative offset reads from the start, not an error.
+    first = related.execute(GATEWAY.id, limit=2, caller=caller)
+    assert related.execute(GATEWAY.id, limit=2, offset=-3, caller=caller).neighbors == first.neighbors
+    # Past the end: an empty page with no next.
+    past = related.execute(GATEWAY.id, limit=2, offset=99, caller=caller)
+    assert past.neighbors == () and past.next_offset is None
+
+
 def test_an_edge_is_served_only_when_both_endpoints_are_visible():
     # Covers: FR-REL-06, FR-CHK-06
     # One invisible endpoint hides the whole edge, from both sides: neither

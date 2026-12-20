@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict
 
 from kb.application.ports.entry_store import EntryStore
 from kb.application.ports.graph_store import GraphStore
+from kb.domain.content import clamp_offset
 from kb.domain.entry import fetch_hint_for
 from kb.domain.visibility import Caller
 
@@ -67,6 +68,9 @@ class RelatedView(BaseModel):
     fetch: dict[str, Any] | None = None
     neighbors: tuple[NeighborPayload, ...] = ()
     chunks: tuple[dict[str, Any], ...] = ()
+    #: Where the next page of neighbours starts, null on the last page
+    #: (FR-REL-13) -- the same paging contract `kb_get` keeps for text.
+    next_offset: int | None = None
 
 
 class RelatedContext:
@@ -80,6 +84,7 @@ class RelatedContext:
         *,
         kinds: Sequence[str] | None = None,
         limit: int | None = None,
+        offset: int | None = None,
         caller: Caller | None = None,
     ) -> RelatedView | None:
         """The relation question's answer, or None when the entry does not
@@ -90,9 +95,14 @@ class RelatedContext:
             return None
 
         limit = min(limit or DEFAULT_LIMIT, MAX_LIMIT)
+        offset = clamp_offset(offset or 0)
+        # One row past the page tells whether there is a next one, without a
+        # count query (FR-REL-13).
         neighbors = self._graph.neighbors(
-            entry_id, kinds=kinds, limit=limit, caller=caller
+            entry_id, kinds=kinds, limit=limit + 1, offset=offset, caller=caller
         )
+        has_more = len(neighbors) > limit
+        neighbors = neighbors[:limit]
         payloads: list[NeighborPayload] = []
         for neighbor in neighbors:
             other = self._store.get_visible(neighbor.other_entry_id, caller)
@@ -133,6 +143,7 @@ class RelatedContext:
             ),
             neighbors=tuple(payloads),
             chunks=chunks,
+            next_offset=offset + limit if has_more else None,
         )
 
     def _excerpt(self, prov_entry_id: str, position: int | None) -> str | None:

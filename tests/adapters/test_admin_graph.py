@@ -188,6 +188,50 @@ def test_the_relations_panel_is_bounded_and_carries_provenance(graph_client):
     ).json()["neighbors"] == []
 
 
+def test_the_relations_panel_pages_like_the_tool(graph_world, graph_client):
+    # Covers: FR-REL-13
+    # The console's door pages exactly as kb_related does: offset in,
+    # next_offset out, null on the last page.
+    for n in range(2, 6):
+        other = Entry(
+            id=f"jira-eng:PROJX-{n}",
+            type=EntryType.DOC,
+            title={"en": f"Issue {n}"},
+            location=Location(kind="jira", ref={"issue_key": f"PROJX-{n}"}, url=f"https://jira/{n}"),
+            source_id="jira-eng",
+            last_seen_at=NOW,
+        )
+        graph_world.store.upsert(other)
+    graph_world.graph.put_edges(
+        GATEWAY.id,
+        (DEPENDS,)
+        + tuple(
+            Edge(
+                kind="depends_on",
+                subject_entry_id=GATEWAY.id,
+                object_entry_id=f"jira-eng:PROJX-{n}",
+                prov_entry_id=GATEWAY.id,
+                prov_position=1,
+            )
+            for n in range(2, 6)
+        ),
+    )
+
+    first = graph_client.get(f"/api/graph/nodes/{GATEWAY.id}/relations?limit=2").json()
+    assert len(first["neighbors"]) == 2
+    assert first["next_offset"] == 2
+    second = graph_client.get(
+        f"/api/graph/nodes/{GATEWAY.id}/relations", params={"limit": 2, "offset": 2}
+    ).json()
+    assert len(second["neighbors"]) == 2
+    assert second["next_offset"] == 4
+    third = graph_client.get(
+        f"/api/graph/nodes/{GATEWAY.id}/relations", params={"limit": 2, "offset": 4}
+    ).json()
+    assert len(third["neighbors"]) == 1
+    assert third["next_offset"] is None
+
+
 def test_the_chunks_panel_shows_positions(graph_client):
     # Covers: FR-GRV-02, FR-CHK-05
     payload = graph_client.get(f"/api/graph/nodes/{GATEWAY.id}/chunks").json()

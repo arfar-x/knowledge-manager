@@ -233,12 +233,14 @@ class PostgresGraphStore:
         *,
         kinds: Sequence[str] | None = None,
         limit: int,
+        offset: int = 0,
         caller,  # noqa: ANN001 - kb.domain.visibility.Caller
     ) -> tuple[Neighbor, ...]:
         params = {
             "id": entry_id,
             "kinds": list(kinds) if kinds else None,
             "limit": limit,
+            "offset": offset,
             "operator": caller.operator,
             "roles": sorted(caller.roles),
             "groups": sorted(caller.groups),
@@ -259,7 +261,7 @@ class PostgresGraphStore:
                    AND subj.deleted_at IS NULL AND {_visible_sql("subj")}
                    AND obj.deleted_at IS NULL AND {_visible_sql("obj")}
                  ORDER BY g.kind, g.subject_entry_id, g.object_entry_id
-                 LIMIT %(limit)s
+                 LIMIT %(limit)s OFFSET %(offset)s
                 """,
                 params,
             )

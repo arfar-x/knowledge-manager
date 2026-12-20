@@ -361,6 +361,8 @@ export interface GraphRelationsResponse {
   fetch: Record<string, unknown> | null;
   neighbors: GraphNeighbor[];
   chunks: { position: number; text: string }[];
+  /** Where the next page of neighbours starts; null on the last (FR-REL-13). */
+  next_offset: number | null;
 }
 
 export interface GraphChunksResponse {

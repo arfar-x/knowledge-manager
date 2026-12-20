@@ -861,10 +861,15 @@ def build_app(
             limit = int(request.query_params.get("limit", 20))
         except ValueError as exc:
             raise InvalidRequest("limit must be a number") from exc
+        try:
+            offset = int(request.query_params.get("offset", 0))
+        except ValueError as exc:
+            raise InvalidRequest("offset must be a number") from exc
         view = services.related.execute(
             entry_id,
             kinds=[k for k in (kinds or "").split(",") if k] or None,
             limit=limit,
+            offset=offset,
             caller=Caller.operator_tool(),
         )
         if view is None:
@@ -875,6 +880,7 @@ def build_app(
                 "fetch": view.fetch,
                 "neighbors": [n.model_dump(mode="json") for n in view.neighbors],
                 "chunks": [dict(c) for c in view.chunks],
+                "next_offset": view.next_offset,
             }
         )
 

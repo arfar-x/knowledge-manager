@@ -189,8 +189,9 @@ itself page by page. `kb_entity` answers "what is X?" -- one named thing's
 aliases and the entries describing it, grouped by source -- from stored data
 alone, so it can be the first call. `kb_related` returns one entry's typed
 relations as bounded context, each with the provenance excerpt it was read
-from. A client should search or ask the entity door first, read the document
-the hit points at, say so when nothing matched, and name what it used.
+from, paged so no single answer grows past its limit. A client should search
+or ask the entity door first, read the document the hit points at, say so
+when nothing matched, and name what it used.
 
 ### 5. Optionally, share a source's full text
 

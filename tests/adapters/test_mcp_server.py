@@ -306,13 +306,15 @@ def test_the_graph_tools_schemas_tell_a_model_how_to_call_them(tools):
     assert set(entity.parameters["properties"]) == {"name"}
     assert entity.parameters["required"] == ["name"]
     related = tools["kb_related"]
-    assert set(related.parameters["properties"]) == {"id", "kinds", "limit"}
+    assert set(related.parameters["properties"]) == {"id", "kinds", "limit", "offset"}
     assert related.parameters["required"] == ["id"]
     # The descriptions carry what the docstrings cannot: when to call first,
     # and that neighbours are claims to verify, not live facts.
     assert "FIRST call" in entity.description
     assert "kb_search" in entity.description  # the not-found way out
     assert "before relying on a claim" in related.description
+    # The paging way past the cap is named in the description (FR-REL-13).
+    assert "next_offset" in related.description
 
 
 def test_kb_entity_returns_one_hub_with_the_next_call_to_make(app):
@@ -379,6 +381,46 @@ def test_kb_related_returns_neighbors_with_provenance_and_fetch_hints():
     assert payload["chunks"] == [{"position": 1, "text": "Retries run three times."}]
 
     assert call(app, "kb_related", id="nope")["error"]["type"] == "not_found"
+
+
+def test_kb_related_pages_its_neighbours():
+    # Covers: FR-REL-13
+    # The model walks past the per-call cap: offset in, next_offset out,
+    # null on the last page.
+    store = FakeEntryStore()
+    store.upsert(REFUNDS)
+    edges = []
+    for n in (2, 3, 4):
+        other = Entry(
+            id=f"confluence-eng:{n}",
+            type=EntryType.DOC,
+            title={"en": f"Refund page {n}"},
+            location=Location(kind="confluence", ref={"page_id": str(n)}, url=f"https://wiki/{n}"),
+            source_id="confluence-eng",
+            last_seen_at=NOW,
+        )
+        store.upsert(other)
+        edges.append(
+            Edge(
+                kind="depends_on",
+                subject_entry_id=REFUNDS.id,
+                object_entry_id=other.id,
+                prov_entry_id=REFUNDS.id,
+                prov_position=1,
+            )
+        )
+    container = StubContainer(store)
+    container.graph.put_edges(REFUNDS.id, edges)
+    app = build_app(container)
+
+    first = call(app, "kb_related", id=REFUNDS.id, limit=2)
+    assert [n["other"]["id"] for n in first["neighbors"]] == [
+        "confluence-eng:2", "confluence-eng:3",
+    ]
+    assert first["next_offset"] == 2
+    second = call(app, "kb_related", id=REFUNDS.id, limit=2, offset=2)
+    assert [n["other"]["id"] for n in second["neighbors"]] == ["confluence-eng:4"]
+    assert second["next_offset"] is None
 
 
 def test_the_impact_tool_schema_tells_a_model_how_to_call_it(tools):

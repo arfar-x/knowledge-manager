@@ -1,8 +1,9 @@
 # Contract: The MCP Tools
 
 The agent's door. One listener: `MCP_HOST`:`MCP_PORT` (default 8322), path
-`/mcp`, streamable HTTP. The server exposes exactly two tools, both
-read-only (FR-MCP-01).
+`/mcp`, streamable HTTP. The server exposes exactly the tools FR-MCP-01
+names -- all read-only (amended by capabilities 009 and 010, which added
+`kb_entity`, `kb_related`, `kb_impact` and `kb_trace` the same way).
 
 ## Authentication and caller resolution
 
@@ -39,6 +40,24 @@ from that hit, and the other endpoint's id and title -- never content or the
 claim's excerpt. Ordered by hit rank, deduplicated, visible-endpoint-only
 (FR-REL-06), and inside the database like the search itself (FR-SRCH-14).
 `kb_related` is the deep dive; `relations` is the preview.
+
+## `kb_related`
+
+What relates to one entry, as bounded context.
+
+| Argument | Type | Required | Notes |
+|---|---|---|---|
+| `id` | string | yes | The entry id. |
+| `kinds` | list of strings | no | Restrict to these relation kinds. |
+| `limit` | integer | no | Maximum neighbours per page; the store caps regardless. |
+| `offset` | integer | no | Where to start reading the neighbours -- the previous page's `next_offset` (FR-REL-13). |
+
+Returns the entry, its neighbours (kind, direction, provenance, a bounded
+excerpt of the claim's source, and a fetch hint for the other side) and its
+own positioned excerpts. Neighbours page by `limit` in the store's one
+order; `next_offset` is null on the last page, so walking it reproduces the
+full list with no gaps or duplicates (FR-REL-13). An edge appears only when
+both of its entries are visible to the caller (FR-REL-06).
 
 ## `kb_get`
 

@@ -128,11 +128,14 @@ class GraphStore(Protocol):
         *,
         kinds: Sequence[str] | None = None,
         limit: int,
+        offset: int = 0,
         caller: Caller,
     ) -> tuple[Neighbor, ...]:
-        """One hop, both directions, capped. An edge is returned only when
-        the caller can see **both** endpoints (FR-REL-06); a deleted
-        endpoint's edge is not served, not even between syncs (FR-REL-09)."""
+        """One hop, both directions, capped and pageable. An edge is returned
+        only when the caller can see **both** endpoints (FR-REL-06); a deleted
+        endpoint's edge is not served, not even between syncs (FR-REL-09).
+        `offset` skips that many neighbours in the store's one order, so
+        pages of `limit` walk the whole list (FR-REL-13)."""
         ...
 
     def chunks_of(self, entry_id: str, *, limit: int) -> tuple[Chunk, ...]:

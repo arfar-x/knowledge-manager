@@ -124,10 +124,13 @@ What relates to one entry: its typed relations, as bounded context.
 
 Returns the entry's neighbours -- each with its relation kind, direction,
 the entry whose text made the claim (provenance), and a `fetch` hint for
-the other side -- plus the entry's own positioned excerpts. Neighbours are
-claims extracted from documents during sync, never live facts: follow the
-fetch hint or `kb_get` to read the real document before relying on a claim.
-An edge appears only when both of its entries are visible to you.
+the other side -- plus the entry's own positioned excerpts. Neighbours come
+in pages: `limit` per call, `offset` to start where the previous page's
+`next_offset` pointed; `next_offset` is null on the last page, so walking
+it reproduces the full list. Neighbours are claims extracted from documents
+during sync, never live facts: follow the fetch hint or `kb_get` to read the
+real document before relying on a claim. An edge appears only when both of
+its entries are visible to you.
 """
 
 IMPACT_DESCRIPTION = """\
@@ -327,14 +330,22 @@ def build_app(
         }
 
     @app.tool(description=RELATED_DESCRIPTION)
-    def kb_related(id: str, kinds: list[str] | None = None, limit: int | None = None) -> dict[str, Any]:
+    def kb_related(
+        id: str,
+        kinds: list[str] | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> dict[str, Any]:
         """What relates to one entry, as bounded context.
 
         Args:
             id: An entry id, as returned by `kb_search` or `kb_entity`.
             kinds: Optional restriction to these relation kinds from the
                 configured vocabulary.
-            limit: Maximum number of neighbours; the store caps regardless.
+            limit: Maximum number of neighbours per page; the store caps
+                regardless.
+            offset: Where to start reading the neighbours -- the previous
+                page's `next_offset`. Leave at 0 for the first page.
 
         Returns the entry, its neighbours (kind, direction, provenance and
         a fetch hint for the other side) and its own positioned excerpts.
@@ -343,7 +354,7 @@ def build_app(
         """
         try:
             view = container.related.execute(
-                id, kinds=kinds, limit=limit, caller=caller()
+                id, kinds=kinds, limit=limit, offset=offset, caller=caller()
             )
         except Exception as exc:
             logger.exception("kb_related failed")
@@ -355,6 +366,7 @@ def build_app(
             "fetch": view.fetch,
             "neighbors": [n.model_dump(mode="json") for n in view.neighbors],
             "chunks": [dict(c) for c in view.chunks],
+            "next_offset": view.next_offset,
         }
 
     @app.tool(description=IMPACT_DESCRIPTION)
