@@ -33,6 +33,13 @@ Returns lean hits -- identity, title, tags, url, the fetch hint and the stale
 flag, no summaries unless `include_summary` is set -- plus the normalized
 queries actually searched.
 
+When a graph store is wired, the answer may also carry `relations`: at most
+five edges touching the hits, each the anchoring hit, the kind, its direction
+from that hit, and the other endpoint's id and title -- never content or the
+claim's excerpt. Ordered by hit rank, deduplicated, visible-endpoint-only
+(FR-REL-06), and inside the database like the search itself (FR-SRCH-14).
+`kb_related` is the deep dive; `relations` is the preview.
+
 ## `kb_get`
 
 Reads one entry in full, by id.

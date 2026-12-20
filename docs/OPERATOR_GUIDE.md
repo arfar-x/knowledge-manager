@@ -181,8 +181,9 @@ It gets four read-only tools. `kb_search` takes the question twice -- as the use
 wrote it (`queries`) and rewritten in the catalog's language
 (`catalog_queries`, required) -- and returns lean hits with a `fetch` field
 naming the tool and arguments that read the real document; a hit carries no
-summary unless the client asks for one (`include_summary`). `kb_get` returns
-everything the
+summary unless the client asks for one (`include_summary`), and hits that
+relate in the graph carry a few bounded edges (`relations`) as a preview.
+`kb_get` returns everything the
 catalog knows about one entry and, for a source that keeps text, the document
 itself page by page. `kb_entity` answers "what is X?" -- one named thing's
 aliases and the entries describing it, grouped by source -- from stored data

@@ -138,7 +138,8 @@ def build(settings: Settings | None = None) -> Container:
         settings=settings,
         store=store,
         search=SearchCatalog(
-            store, clock, default_limit=settings.default_limit, stale_after=settings.stale_after
+            store, clock, graph=graph,
+            default_limit=settings.default_limit, stale_after=settings.stale_after
         ),
         get_entry=GetEntry(store, clock, stale_after=settings.stale_after),
         sync=SyncSource(store, reconcile, clock, graph=graph),
@@ -338,7 +339,8 @@ def build_admin(settings: Settings | None = None) -> AdminContainer:
         related=RelatedContext(store, graph),
         code_graph=code_graph,
         search=SearchCatalog(
-            store, clock, default_limit=settings.default_limit, stale_after=settings.stale_after
+            store, clock, graph=graph,
+            default_limit=settings.default_limit, stale_after=settings.stale_after
         ),
         entity_hub=EntityHub(store),
         impact=ImpactWalk(code_graph, entries=store),

@@ -384,10 +384,21 @@ export interface SearchHit {
   stale: boolean;
 }
 
+/** One edge touching the hits, as the search's bounded relations signal
+ * (FR-SRCH-14). The raw response below shows it as returned. */
+export interface SearchRelation {
+  hit: string;
+  kind: string;
+  direction: string;
+  other: { id: string; title: Record<string, string> };
+}
+
 export interface SearchResponse {
   hits: SearchHit[];
   queries: string[];
   notes: string[];
+  /** Absent when no edges touch the hits. */
+  relations?: SearchRelation[];
 }
 
 // A type alias, not an interface: the API client's body is a `Record`, and an

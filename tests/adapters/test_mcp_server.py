@@ -45,14 +45,24 @@ REFUNDS = Entry(
     last_seen_at=NOW - timedelta(hours=1),
 )
 
+GATEWAY = Entry(
+    id="confluence-eng:9",
+    type=EntryType.SYSTEM,
+    title={"en": "Payments gateway"},
+    keywords=("gateway",),
+    location=Location(kind="confluence", ref={"page_id": "9"}, url="https://wiki/9"),
+    source_id="confluence-eng",
+    last_seen_at=NOW - timedelta(hours=1),
+)
+
 
 class StubContainer:
     def __init__(self, store: FakeEntryStore) -> None:
         clock = FakeClock(NOW)
         self.store = store
-        self.search = SearchCatalog(store, clock)
-        self.get_entry = GetEntry(store, clock)
         self.graph = FakeGraphStore(store)
+        self.search = SearchCatalog(store, clock, graph=self.graph)
+        self.get_entry = GetEntry(store, clock)
         self.entity_hub = EntityHub(store)
         self.related = RelatedContext(store, self.graph)
         self.code_graph = FakeCodeGraphStore(store)
@@ -108,6 +118,9 @@ def test_the_tool_schemas_tell_a_model_how_to_call_them(tools):
     # The escalation path out of lean hits: paid once, in the description,
     # never in a response.
     assert "include_summary" in search.description and "kb_get" in search.description
+    # The relations signal is named in the description, with the deep-dive
+    # door pointed at (FR-SRCH-14).
+    assert "relations" in search.description and "kb_related" in search.description
 
 
 def test_search_returns_hits_with_the_next_call_to_make(app):
@@ -138,6 +151,36 @@ def test_the_language_argument_narrows_the_title(app):
         language="en",
     )
     assert payload["hits"][0]["title"] == {"en": "Payment reconciliation"}
+
+
+def test_search_carries_a_bounded_relations_signal():
+    # Covers: FR-SRCH-14
+    store = FakeEntryStore()
+    store.upsert(REFUNDS)
+    store.upsert(GATEWAY)
+    container = StubContainer(store)
+    container.graph.put_edges(REFUNDS.id, [
+        Edge(kind="depends_on", subject_entry_id=REFUNDS.id, object_entry_id=GATEWAY.id,
+             prov_entry_id=REFUNDS.id),
+    ])
+    payload = call(
+        build_app(container), "kb_search",
+        queries=["refund retries"], catalog_queries=["refund retries"],
+    )
+    assert payload["relations"] == [
+        {
+            "hit": REFUNDS.id,
+            "kind": "depends_on",
+            "direction": "out",
+            "other": {"id": GATEWAY.id, "title": {"en": "Payments gateway"}},
+        }
+    ]
+    # With no edges there is no signal: the key is simply not there.
+    plain = call(
+        build_app(StubContainer(store)), "kb_search",
+        queries=["refund retries"], catalog_queries=["refund retries"],
+    )
+    assert "relations" not in plain
 
 
 def test_search_reports_an_empty_catalog_rather_than_failing(app):

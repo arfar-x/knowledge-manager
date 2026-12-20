@@ -695,13 +695,16 @@ def build_app(
             limit=limit,
             caller=Caller.operator_tool(),
         )
-        return _json(
-            {
-                "hits": [hit.tool_payload() for hit in result.hits],
-                "queries": list(result.queries),
-                "notes": list(result.notes),
-            }
-        )
+        response: dict[str, Any] = {
+            "hits": [hit.tool_payload() for hit in result.hits],
+            "queries": list(result.queries),
+            "notes": list(result.notes),
+        }
+        if result.relations:
+            # The console shows what the tool returns, signal included
+            # (FR-ADM-24, FR-SRCH-14).
+            response["relations"] = [relation.model_dump() for relation in result.relations]
+        return _json(response)
 
     # -- the search page's other tool copies (FR-ADM-24) ------------------------
     # `kb_entity`, `kb_impact` and `kb_trace`, asked with the page's one phrase.

@@ -85,6 +85,11 @@ escalate in order: search again with refined terms, `kb_get` the most likely
 hit, or call again with `include_summary` to read summaries for the top few.
 Pass `language` to narrow titles to one language; leave it out for every
 language the entry has.
+
+Hits may carry `relations`: a few edges touching them -- the anchoring hit,
+the kind, its direction from that hit, and the other side's id and title --
+a preview of how the results connect. `kb_related` goes deeper into one
+entry; `relations` never carries content.
 """
 
 
@@ -232,7 +237,7 @@ def build_app(
         except Exception as exc:  # database down, connection dropped, ...
             logger.exception("kb_search failed")
             return {"error": {"type": "catalog_unavailable", "message": str(exc).strip()}}
-        return {
+        payload: dict[str, Any] = {
             "hits": [
                 hit.tool_payload(include_summary=include_summary, language=language)
                 for hit in result.hits
@@ -240,6 +245,10 @@ def build_app(
             "queries": list(result.queries),
             "notes": list(result.notes),
         }
+        if result.relations:
+            # Omitted when empty: the lean payload stays lean (FR-SRCH-14).
+            payload["relations"] = [relation.model_dump() for relation in result.relations]
+        return payload
 
     @app.tool(description=GET_DESCRIPTION)
     def kb_get(id: str, offset: int = 0) -> dict[str, Any]:

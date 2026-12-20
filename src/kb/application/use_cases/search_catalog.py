@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict
 
 from kb.application.ports.clock import Clock
 from kb.application.ports.entry_store import EntryStore
+from kb.application.ports.graph_store import GraphStore
 from kb.domain.entry import Entry, EntryType, fetch_hint_for
 from kb.domain.merge import apply_override
 from kb.domain.policies import DEFAULT_STALE_AFTER, is_indexable, is_stale
@@ -32,6 +33,11 @@ from kb.domain.visibility import Caller
 CANDIDATE_MULTIPLIER = 4
 MIN_CANDIDATES = 30
 MAX_QUERY_CHARS = 500
+#: The relations signal (FR-SRCH-14): this many edges scanned per hit, and at
+#: most this many returned for the whole search. A preview, not the deep dive
+#: -- `kb_related` is that -- so bounded like every graph read (NFR-GRP-06).
+RELATIONS_PER_HIT = 3
+RELATIONS_CAP = 5
 
 
 class SearchHit(BaseModel):
@@ -81,6 +87,21 @@ class SearchHit(BaseModel):
         return payload
 
 
+class RelationSignal(BaseModel):
+    """One edge touching a search hit, as bounded context (FR-SRCH-14): the
+    hit the relation was found from, its kind and its direction from that
+    hit (`out` when the hit is the edge's subject), and the other endpoint's
+    id and title. Never content, never the claim's excerpt -- those belong
+    to `kb_related`."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    hit: str
+    kind: str
+    direction: str
+    other: dict[str, Any]
+
+
 class SearchResult(BaseModel):
     """The MCP tool serializes this straight to its caller, which is why it is
     a model rather than a tuple: one schema, validated, for the CLI and the
@@ -93,6 +114,9 @@ class SearchResult(BaseModel):
     #: query became -- the first thing to check when a search surprises you.
     queries: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
+    #: The bounded relations signal (FR-SRCH-14). Empty when no graph store
+    #: is wired or nothing in the graph touches the hits.
+    relations: tuple[RelationSignal, ...] = ()
 
 
 class SearchCatalog:
@@ -101,11 +125,13 @@ class SearchCatalog:
         store: EntryStore,
         clock: Clock,
         *,
+        graph: GraphStore | None = None,
         default_limit: int = 8,
         stale_after: timedelta = DEFAULT_STALE_AFTER,
     ) -> None:
         self._store = store
         self._clock = clock
+        self._graph = graph
         self._default_limit = default_limit
         self._stale_after = stale_after
 
@@ -178,4 +204,46 @@ class SearchCatalog:
             self._store.log_miss(" | ".join(normalized), at=now)
             return SearchResult(queries=tuple(normalized), notes=("nothing in the catalog matched",))
 
-        return SearchResult(hits=tuple(hits), queries=tuple(normalized))
+        return SearchResult(
+            hits=tuple(hits),
+            queries=tuple(normalized),
+            relations=self._relations(hits, caller),
+        )
+
+    def _relations(self, hits: Sequence[SearchHit], caller: Caller) -> tuple[RelationSignal, ...]:
+        """The bounded relations signal: edges touching the hits, rank order,
+        deduplicated, capped (FR-SRCH-14). The graph store filters visibility
+        inside the query -- an edge comes back only when the caller can see
+        both endpoints (FR-REL-06) -- and stays inside the database like the
+        rest of the search: no model, no network (FR-SRCH-09)."""
+        if self._graph is None or not hits:
+            return ()
+        seen: set[tuple[str, str, str]] = set()
+        found: list[tuple[str, str, str, str]] = []  # (hit, kind, direction, other)
+        for hit in hits:
+            for neighbor in self._graph.neighbors(hit.entry.id, limit=RELATIONS_PER_HIT, caller=caller):
+                edge = neighbor.edge
+                key = (edge.kind, edge.subject_entry_id, edge.object_entry_id)
+                if key in seen:
+                    continue  # an edge between two hits: anchored once, at the higher rank
+                seen.add(key)
+                found.append((hit.entry.id, edge.kind, neighbor.direction, neighbor.other_entry_id))
+                if len(found) == RELATIONS_CAP:
+                    break
+            if len(found) == RELATIONS_CAP:
+                break
+        # Titles for the other endpoints: hits already carry theirs, the rest
+        # come in one batched read -- never their content (FR-SRCH-14).
+        titles = {hit.entry.id: dict(hit.entry.title) for hit in hits}
+        missing = [other_id for *_, other_id in found if other_id not in titles]
+        if missing:
+            titles.update({entry.id: dict(entry.title) for entry in self._store.get_many(missing).values()})
+        return tuple(
+            RelationSignal(
+                hit=hit_id,
+                kind=kind,
+                direction=direction,
+                other={"id": other_id, "title": titles.get(other_id, {})},
+            )
+            for hit_id, kind, direction, other_id in found
+        )

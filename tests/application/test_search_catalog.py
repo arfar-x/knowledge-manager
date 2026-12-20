@@ -6,8 +6,9 @@ import pytest
 
 from kb.application.use_cases.search_catalog import SearchCatalog
 from kb.domain.entry import Entry, EntryType, Location
+from kb.domain.graph import Edge
 from kb.domain.merge import Override
-from tests.application.fakes import FakeClock, FakeEntryStore
+from tests.application.fakes import FakeClock, FakeEntryStore, FakeGraphStore
 
 NOW = datetime(2026, 9, 24, 12, 0, tzinfo=timezone.utc)
 
@@ -207,3 +208,77 @@ def test_language_narrows_the_title_and_falls_back_when_the_entry_lacks_it(searc
     # ONBOARDING has no Persian title: it keeps every language it has, not an
     # empty title -- a narrower request never blanks out what the model needs.
     assert hits[ONBOARDING.id].tool_payload(language="fa")["title"] == {"en": "Onboarding"}
+
+
+def test_search_carries_a_bounded_relations_signal_of_its_hits(search):
+    # Covers: FR-SRCH-14
+    store, plain = search
+    graph = FakeGraphStore(store)
+    graph.put_edges(REFUNDS.id, [
+        Edge(kind="depends_on", subject_entry_id=REFUNDS.id, object_entry_id=GLOSSARY.id,
+             prov_entry_id=REFUNDS.id),
+        Edge(kind="mentions", subject_entry_id=ONBOARDING.id, object_entry_id=REFUNDS.id,
+             prov_entry_id=REFUNDS.id),
+    ])
+    catalog = SearchCatalog(store, FakeClock(NOW), graph=graph)
+    relations = catalog.execute(["refund"]).relations
+    # Each edge appears once, anchored at whichever hit the scan reached
+    # first; the other side is named by id and title, and nothing else --
+    # no content, no claim excerpt (FR-SRCH-14).
+    pairs = {(r.kind, frozenset((r.hit, r.other["id"]))): r for r in relations}
+    assert len(relations) == 2
+    depends = pairs[("depends_on", frozenset((REFUNDS.id, GLOSSARY.id)))]
+    assert set(depends.other) == {"id", "title"} and depends.other["title"]
+    mentions = pairs[("mentions", frozenset((REFUNDS.id, ONBOARDING.id)))]
+    assert mentions.other["title"] == {"en": "Onboarding"}
+    # Without a graph store wired, the signal is simply absent.
+    assert plain.execute(["refund"]).relations == ()
+
+
+def test_the_relations_signal_is_capped_deduplicated_and_rank_ordered(search):
+    # Covers: FR-SRCH-14
+    store, _ = search
+    extras = {}
+    for n in (4, 5):
+        extras[n] = Entry(
+            id=f"confluence-eng:{n}",
+            type=EntryType.DOC,
+            title={"en": f"Extra {n}"},
+            keywords=(f"term{n}",),
+            location=Location(kind="confluence", ref={"page_id": str(n)}, url=f"https://wiki/{n}"),
+            source_id="confluence-eng",
+            last_seen_at=NOW - timedelta(hours=1),
+        )
+        store.upsert(extras[n])
+    graph = FakeGraphStore(store)
+    graph.put_edges(REFUNDS.id, [
+        Edge(kind="depends_on", subject_entry_id=REFUNDS.id, object_entry_id=ONBOARDING.id,
+             prov_entry_id=REFUNDS.id),
+        Edge(kind="depends_on", subject_entry_id=REFUNDS.id, object_entry_id=GLOSSARY.id,
+             prov_entry_id=REFUNDS.id),
+        Edge(kind="depends_on", subject_entry_id=REFUNDS.id, object_entry_id=extras[4].id,
+             prov_entry_id=REFUNDS.id),
+        Edge(kind="mentions", subject_entry_id=REFUNDS.id, object_entry_id=extras[5].id,
+             prov_entry_id=REFUNDS.id),
+        Edge(kind="owns", subject_entry_id=GLOSSARY.id, object_entry_id=ONBOARDING.id,
+             prov_entry_id=REFUNDS.id),
+        Edge(kind="owns", subject_entry_id=GLOSSARY.id, object_entry_id=extras[4].id,
+             prov_entry_id=REFUNDS.id),
+        Edge(kind="owns", subject_entry_id=GLOSSARY.id, object_entry_id=extras[5].id,
+             prov_entry_id=REFUNDS.id),
+    ])
+    catalog = SearchCatalog(store, FakeClock(NOW), graph=graph)
+    result = catalog.execute(["refund"])
+    # "refund" hits REFUNDS and GLOSSARY, and their neighbourhoods hold more
+    # edges than the signal may carry: the cap is the promise, not a suggestion.
+    assert len(result.relations) == 5
+    assert result.relations[0].hit == result.hits[0].entry.id, "rank order: the top hit's edges first"
+    # An edge touching two hits appears once, anchored at the higher-ranked one.
+    keys = [
+        (r.kind, r.hit if r.direction == "out" else r.other["id"],
+         r.hit if r.direction == "in" else r.other["id"])
+        for r in result.relations
+    ]
+    assert len(keys) == len(set(keys))
+    # Every other side carries a title, whether it was a hit or fetched for it.
+    assert all(r.other["title"] for r in result.relations)

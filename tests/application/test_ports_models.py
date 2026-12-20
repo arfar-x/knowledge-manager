@@ -55,11 +55,14 @@ def test_the_fakes_satisfy_the_ports_the_adapters_will_implement():
 
 
 def test_search_depends_on_nothing_that_can_be_slow_or_down():
-    # Covers: FR-SRCH-09, NFR-PRF-02
+    # Covers: FR-SRCH-09, NFR-PRF-02, FR-SRCH-14
     # A search must keep working when the model endpoint is down, so the use
     # case has no summarizer, embedder or source among its dependencies.
+    # The graph store is not one of those: it is the catalog's own database,
+    # the relations signal (FR-SRCH-14) is a query beside the search, and the
+    # two share the same failure domain -- no new door for "down" to come through.
     parameters = set(inspect.signature(SearchCatalog.__init__).parameters)
-    assert parameters == {"self", "store", "clock", "default_limit", "stale_after"}
+    assert parameters == {"self", "store", "clock", "graph", "default_limit", "stale_after"}
     # …while reconciliation, which may be slow, is where the model lives.
     assert "summarizer" in inspect.signature(ReconcileDocument.__init__).parameters
 
