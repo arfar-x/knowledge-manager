@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from kb.application.use_cases.related_context import MAX_LIMIT, RelatedContext
+from kb.application.use_cases.related_context import EXCERPT_CHARS, MAX_LIMIT, RelatedContext
 from kb.domain.entry import Entry, EntryType, Location, fetch_hint_for
 from kb.domain.graph import Chunk, Edge
 from kb.domain.visibility import Caller, SourceAccess
@@ -87,6 +87,23 @@ def test_the_excerpt_is_the_claim_in_its_own_words_not_a_summary():
     # The queried entry's own excerpts travel with it, positioned.
     assert [c["position"] for c in result.chunks] == [1, 2, 3]
     assert all(len(c["text"]) < len("x" * 10_000) for c in result.chunks)
+
+
+def test_a_long_claim_excerpt_is_cut_at_a_word_boundary():
+    # Covers: FR-REL-12
+    # A 300-character claim context would cost more than the claim itself;
+    # the served excerpt is bounded, the stored chunk is not.
+    long_text = ("word " * 60).strip()
+    _, _, related = wired(chunks=(Chunk(entry_id=GATEWAY.id, position=1, text=long_text),))
+    result = related.execute(GATEWAY.id, caller=Caller.operator_tool())
+    (neighbor,) = result.neighbors
+    excerpt = neighbor.prov_excerpt
+    assert excerpt is not None
+    assert len(excerpt) <= EXCERPT_CHARS + 1, "the cut plus the ellipsis mark"
+    assert excerpt.endswith("…"), "the cut is visible, not silent"
+    stem = excerpt.rstrip("…")
+    assert long_text.startswith(stem)
+    assert long_text[len(stem)] == " ", "the cut lands on a word boundary"
 
 
 def test_an_edge_is_served_only_when_both_endpoints_are_visible():

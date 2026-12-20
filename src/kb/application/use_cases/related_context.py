@@ -30,6 +30,11 @@ MAX_LIMIT = 50
 #: The queried entry's own excerpts -- compact context around the thing
 #: asked about (FR-CHK-03, FR-CHK-05).
 CHUNK_LIMIT = 5
+#: How much of a claim's source text the context carries (FR-REL-12): the
+#: claim in its own words, not the paragraph around it. The stored chunk
+#: keeps its full text; the door serves this much, so the claim's source can
+#: still be walked to afterwards.
+EXCERPT_CHARS = 140
 
 
 class NeighborPayload(BaseModel):
@@ -133,8 +138,16 @@ class RelatedContext:
     def _excerpt(self, prov_entry_id: str, position: int | None) -> str | None:
         """The chunk a claim was read from, when the position is known.
         Chunk positions are contiguous from 1, so a position within the
-        entry's chunks is the last of the first `position` of them."""
+        entry's chunks is the last of the first `position` of them. Served
+        bounded (FR-REL-12): cut at a word boundary, marked with the ellipsis
+        so the cut is visible; the stored chunk keeps its full text."""
         if position is None:
             return None
         chunks = self._graph.chunks_of(prov_entry_id, limit=position)
-        return chunks[-1].text if len(chunks) == position else None
+        if len(chunks) != position:
+            return None
+        text = chunks[-1].text
+        if len(text) <= EXCERPT_CHARS:
+            return text
+        cut = text.rfind(" ", 0, EXCERPT_CHARS)
+        return text[: cut if cut > 0 else EXCERPT_CHARS].rstrip() + "…"
